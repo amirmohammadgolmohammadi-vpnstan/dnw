@@ -378,8 +378,7 @@ const loginPage = (err = '') =>
 
 /* ---------------- مسیریابی ---------------- */
 
-export default {
-  async fetch(req, env, ctx) {
+async function main(req, env, ctx) {
     const url = new URL(req.url);
     const path = url.pathname;
 
@@ -441,5 +440,22 @@ export default {
     }
 
     return page(panel(await s.listUsers(), url.origin));
+}
+
+export default {
+  async fetch(req, env, ctx) {
+    if (!env.STORE) {
+      return page(
+        '<!doctype html><meta charset="utf-8"><body dir="rtl" style="font-family:tahoma;padding:24px">' +
+          '<h2>دیتابیس وصل نیست</h2><p>Durable Object با اسم <b>STORE</b> به Worker وصل نشده. ' +
+          'کد را با <code>npx wrangler deploy</code> و فایل <code>wrangler.toml</code> دیپلوی کنید، نه با کپی‌کردن در ویرایشگر داشبورد.</p>',
+        500
+      );
+    }
+    try {
+      return await main(req, env, ctx);
+    } catch (e) {
+      return page('<pre dir="ltr" style="padding:16px">' + esc((e && e.message) || e) + '</pre>', 500);
+    }
   },
 };
