@@ -78,7 +78,54 @@ export class Store extends DurableObject {
   }
 }
 
-const store = (env) => env.STORE.get(env.STORE.idFromName('main'));
+/* حالت داشبورد: ذخیره‌سازی با KV (Binding با اسم DNW) */
+let kvPend = {}, kvLast = 0;
+class KVDB {
+  constructor(kv) { this.kv = kv; }
+  async load() { return (await this.kv.get('db', 'json')) || { users: [] }; }
+  save(d) { return this.kv.put('db', JSON.stringify(d)); }
+  async listUsers() { return (await this.load()).users; }
+  async getByToken(t) { return (await this.load()).users.find((u) => u.token === t) || null; }
+  async addUsers(name, days, gb, configs, count) {
+    const d = await this.load();
+    for (let i = 0; i < count; i++)
+      d.users.unshift({
+        id: crypto.randomUUID(),
+        name: count > 1 ? `${name}-${i + 1}` : name,
+        token: crypto.randomUUID().replace(/-/g, ''),
+        exp: days ? Date.now() + days * 864e5 : 0,
+        lim: Math.round(gb * GB), used: 0, enabled: 1, created: Date.now(),
+        configs: Array.from({ length: configs }, () => crypto.randomUUID()),
+      });
+    await this.save(d);
+  }
+  async edit(id, fn) {
+    const d = await this.load();
+    d.users = d.users.filter((u) => (u.id === id ? fn(u) !== false : true));
+    await this.save(d);
+  }
+  delUser(id) { return this.edit(id, () => false); }
+  toggle(id) { return this.edit(id, (u) => { u.enabled = 1 - u.enabled; }); }
+  resetUsage(id) { return this.edit(id, (u) => { u.used = 0; }); }
+  async allowed() {
+    const now = Date.now(), out = [];
+    for (const u of (await this.load()).users)
+      if (u.enabled && (!u.exp || u.exp > now) && (!u.lim || u.used < u.lim))
+        for (const c of u.configs) out.push({ uuid: c, uid: u.id });
+    return out;
+  }
+  async addUsage(map) {
+    for (const [k, v] of Object.entries(map)) kvPend[k] = (kvPend[k] || 0) + v;
+    if (Date.now() - kvLast < 120000) return;
+    kvLast = Date.now();
+    const d = await this.load();
+    for (const u of d.users) if (kvPend[u.id]) u.used += kvPend[u.id];
+    kvPend = {};
+    await this.save(d);
+  }
+}
+
+const store = (env) => (env.STORE ? env.STORE.get(env.STORE.idFromName('main')) : new KVDB(env.DNW));
 
 let allow = { t: 0, m: new Map() };
 async function allowed(env) {
@@ -123,7 +170,7 @@ async function authed(req, env) {
   return !!m && m[1] === (await credToken(env));
 }
 
-const fmt = (b) => (b >= GB ? (b / GB).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB');
+const fmt = (b) => '\u2066' + (b >= GB ? (b / GB).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB') + '\u2069';
 
 function statusOf(u) {
   if (!u.enabled) return 'غیرفعال';
@@ -280,101 +327,226 @@ function handleWS(env, ctx) {
   return new Response(null, { status: 101, webSocket: client });
 }
 
+/* ---------------- ظاهر ---------------- */
+
+const FONT = `<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;800&display=swap" rel="stylesheet">`;
+
+const baseCss = `
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0a0e1f;--card:rgba(255,255,255,.045);--line:rgba(255,255,255,.09);--tx:#e8ecf8;--mut:#93a0c0;--a:#6366f1;--b:#06b6d4}
+html{-webkit-text-size-adjust:100%}
+body{font-family:Vazirmatn,Tahoma,'Segoe UI',sans-serif;color:var(--tx);min-height:100vh;line-height:1.6;padding:18px 14px 48px;
+background:radial-gradient(900px 500px at 85% -10%,rgba(99,102,241,.28),transparent 60%),radial-gradient(700px 500px at -10% 110%,rgba(6,182,212,.22),transparent 60%),var(--bg)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+button,.btn{font-family:inherit;font-size:14px;border:0;border-radius:12px;padding:10px 16px;cursor:pointer;color:#fff;background:linear-gradient(135deg,var(--a),var(--b));text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:transform .15s,opacity .15s}
+button:active,.btn:active{transform:scale(.97)}
+.ghost{background:rgba(255,255,255,.07);border:1px solid var(--line);color:var(--tx)}
+.danger{background:rgba(239,68,68,.16);border:1px solid rgba(239,68,68,.4);color:#fca5a5}
+input{font-family:inherit;font-size:14px;width:100%;padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.28);color:var(--tx);outline:0}
+input:focus{border-color:var(--a)}
+label{display:block;font-size:12px;color:var(--mut);margin-bottom:5px}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:3px 11px;border-radius:99px;font-weight:600;white-space:nowrap}
+.b-ok{background:rgba(34,197,94,.15);color:#4ade80}.b-bad{background:rgba(239,68,68,.15);color:#f87171}.b-off{background:rgba(147,160,192,.15);color:#93a0c0}
+.bar{height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--a),var(--b))}
+.mut{color:var(--mut);font-size:12px}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:#111936;border:1px solid var(--line);padding:10px 20px;border-radius:12px;font-size:14px;transition:.25s;opacity:0;z-index:99}
+#toast.s{transform:translateX(-50%);opacity:1}
+`;
+
+const toastJs = `<div id="toast"></div><script>function toast(t){var e=document.getElementById('toast');e.textContent=t;e.className='s';clearTimeout(window._t);window._t=setTimeout(function(){e.className=''},1600)}function cp(t){var ok=function(){toast('کپی شد ✓')};var fb=function(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}a.remove();ok()};if(navigator.clipboard){navigator.clipboard.writeText(t).then(ok).catch(fb)}else fb()}</script>`;
+
+const dayText = (u) => {
+  if (!u.exp) return 'نامحدود';
+  const d = Math.ceil((u.exp - Date.now()) / 864e5);
+  return d <= 0 ? 'تمام شده' : d + ' روز';
+};
+const fa = (ts) => (ts ? new Date(ts).toLocaleDateString('fa-IR') : '—');
+const stClass = (st) => (st === 'فعال' ? 'b-ok' : st === 'غیرفعال' ? 'b-off' : 'b-bad');
+
+function appLinks(sub, name) {
+  const e = encodeURIComponent;
+  const n = e(name);
+  return {
+    android: [
+      { n: 'v2rayNG', u: `v2rayng://install-sub?url=${e(sub)}&name=${n}`, s: 'https://play.google.com/store/apps/details?id=com.v2ray.ang' },
+      { n: 'Hiddify', u: `hiddify://import/${sub}#${n}`, s: 'https://play.google.com/store/apps/details?id=app.hiddify.com' },
+      { n: 'sing-box', u: `sing-box://import-remote-profile?url=${e(sub)}#${n}`, s: 'https://play.google.com/store/apps/details?id=io.nekohasekai.sfa' },
+    ],
+    ios: [
+      { n: 'Streisand', u: `streisand://import/${sub}`, s: 'https://apps.apple.com/app/streisand/id6450534064' },
+      { n: 'V2Box', u: `v2box://install-sub?url=${e(sub)}&name=${n}`, s: 'https://apps.apple.com/app/v2box-v2ray-client/id6446814690' },
+      { n: 'Shadowrocket', u: `shadowrocket://add/sub://${btoa(sub)}?remark=${n}`, s: 'https://apps.apple.com/app/shadowrocket/id932747118' },
+      { n: 'Hiddify', u: `hiddify://import/${sub}#${n}`, s: 'https://apps.apple.com/app/hiddify-proxy-vpn/id6596777532' },
+    ],
+  };
+}
+
 /* ---------------- صفحه‌ی ساب (برای کاربر) ---------------- */
 
 function subPage(u, links, subUrl) {
-  const unlimited = !u.lim;
-  const left = unlimited ? 0 : Math.max(0, u.lim - u.used);
-  const pct = unlimited ? 0 : Math.min(100, Math.round((u.used / u.lim) * 100));
-  const days = u.exp ? Math.max(0, Math.ceil((u.exp - Date.now()) / 864e5)) : null;
+  const raw = subUrl + '?raw=1';
+  const unl = !u.lim;
+  const left = unl ? 0 : Math.max(0, u.lim - u.used);
+  const remPct = unl ? 100 : Math.max(0, Math.min(100, Math.round((left / u.lim) * 100)));
+  const col = remPct > 30 ? '#22c55e' : remPct > 10 ? '#f59e0b' : '#ef4444';
+  const C = 2 * Math.PI * 54;
+  const dash = ((C * remPct) / 100).toFixed(1);
+  const start = u.created || (u.exp ? u.exp - 30 * 864e5 : 0);
+  const tPct = u.exp ? Math.max(0, Math.min(100, Math.round(((u.exp - Date.now()) / Math.max(1, u.exp - start)) * 100))) : 100;
+  const daysLeft = u.exp ? Math.ceil((u.exp - Date.now()) / 864e5) : null;
   const st = statusOf(u);
-  const ok = st === 'فعال';
-  const items = links
-    .map((l, i) => `<div class="row"><span>کانفیگ ${i + 1}</span><button data-c="${esc(l)}" onclick="cp(this)">کپی</button></div>`)
+  const apps = appLinks(raw, u.name);
+
+  let alert = '';
+  if (st !== 'فعال') alert = `<div class="alert al-bad">اشتراک شما «${st}» است. برای تمدید یا افزایش حجم با پشتیبانی تماس بگیرید.</div>`;
+  else if ((!unl && remPct <= 10) || (daysLeft !== null && daysLeft <= 3))
+    alert = `<div class="alert al-warn">اشتراک شما رو به پایان است؛ بهتر است زودتر تمدید کنید.</div>`;
+
+  const appRows = (list) =>
+    list
+      .map(
+        (a) => `<div class="app"><span>${a.n}</span><div class="r"><a class="i" href="${esc(a.s)}" target="_blank" rel="noopener">نصب برنامه</a><a class="btn" href="${esc(a.u)}">افزودن</a></div></div>`
+      )
+      .join('');
+
+  const cfgRows = links
+    .map((l, i) => {
+      const nm = u.configs.length > 1 ? `${u.name}-${i + 1}` : u.name;
+      return `<div class="app"><span>${esc(nm)}</span><button class="ghost" data-c="${esc(l)}" onclick="cp(this.dataset.c)">کپی</button></div>`;
+    })
     .join('');
-  return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(u.name)}</title>
-<style>
-body{font-family:tahoma,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:16px}
-.w{max-width:480px;margin:auto}
-.card{background:#1e293b;border-radius:14px;padding:16px;margin-bottom:14px}
-h1{font-size:20px;margin:0 0 4px}
-.st{display:inline-block;padding:3px 10px;border-radius:99px;font-size:13px;background:${ok ? '#166534' : '#991b1b'}}
-.bar{height:10px;background:#334155;border-radius:99px;overflow:hidden;margin:12px 0}
-.bar div{height:100%;width:${pct}%;background:${pct > 85 ? '#dc2626' : '#2563eb'}}
-.g{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.g div{background:#0f172a;border-radius:10px;padding:10px;text-align:center}
-.g b{display:block;font-size:17px;margin-top:4px}
-small{color:#94a3b8}
-.row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #334155}
-button{padding:8px 14px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-family:inherit;cursor:pointer}
+
+  return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>${esc(u.name)}</title>${FONT}
+<style>${baseCss}
+.w{max-width:460px;margin:0 auto}
+.hero{text-align:center}
+.top{display:flex;align-items:center;gap:12px;text-align:right}
+.av{width:48px;height:48px;border-radius:15px;background:linear-gradient(135deg,var(--a),var(--b));display:grid;place-items:center;font-size:21px;font-weight:800}
+h1{font-size:19px;margin-bottom:2px}
+.ring{position:relative;width:190px;height:190px;margin:18px auto 8px}
+.ring svg{width:100%;height:100%}
+.rc{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.rc b{font-size:27px;font-weight:800}.rc small{color:var(--mut);font-size:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;text-align:right}
+.cell{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:14px;padding:12px}
+.cell small{color:var(--mut);font-size:12px;display:block}.cell b{font-size:16px}
+.sec{margin-top:14px}.sec h2{font-size:15px;margin-bottom:10px}
+.tabs{display:flex;gap:8px;margin-bottom:8px}.tabs button{flex:1}
+.app{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0;border-bottom:1px solid var(--line)}
+.app:last-child{border:0}.app span{font-weight:600}
+.app .r{display:flex;gap:12px;align-items:center}.app a.i{font-size:12px;color:var(--mut);text-decoration:none}
+.alert{border-radius:14px;padding:11px 14px;margin-top:14px;font-size:14px}
+.al-bad{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.35);color:#fca5a5}
+.al-warn{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#fcd34d}
+.row2{display:flex;gap:8px;margin-top:12px}.row2>*{flex:1}
+#qm{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;z-index:50}
+#qm .q{background:#fff;padding:18px;border-radius:18px;text-align:center;color:#111;min-width:250px}
+#qb{display:flex;justify-content:center;min-height:220px;align-items:center}
 </style>
 <div class="w">
-<div class="card"><h1>${esc(u.name)}</h1><span class="st">${st}</span>
-<div class="bar"><div></div></div>
-<div class="g">
-<div><small>حجم باقی‌مانده</small><b>${unlimited ? 'نامحدود' : fmt(left)}</b></div>
-<div><small>حجم مصرف‌شده</small><b>${fmt(u.used)}</b></div>
-<div><small>زمان باقی‌مانده</small><b>${days === null ? 'نامحدود' : days + ' روز'}</b></div>
-<div><small>تاریخ انقضا</small><b>${u.exp ? new Date(u.exp).toLocaleDateString('fa-IR') : '—'}</b></div>
-</div></div>
-<div class="card"><div class="row"><span>لینک اشتراک</span><button data-c="${esc(subUrl)}?raw=1" onclick="cp(this)">کپی</button></div>${items}</div>
+<div class="card hero">
+<div class="top"><div class="av">${esc([...u.name][0] || '?')}</div><div><h1>${esc(u.name)}</h1><span class="badge ${stClass(st)}">● ${st}</span></div></div>
+<div class="ring"><svg viewBox="0 0 130 130"><circle cx="65" cy="65" r="54" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="11"/><circle cx="65" cy="65" r="54" fill="none" stroke="${col}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${dash} ${C.toFixed(1)}" transform="rotate(-90 65 65)"/></svg>
+<div class="rc"><b>${unl ? '∞' : fmt(left)}</b><small>حجم باقی‌مانده</small></div></div>
+<div class="grid">
+<div class="cell"><small>حجم کل</small><b>${unl ? 'نامحدود' : fmt(u.lim)}</b></div>
+<div class="cell"><small>مصرف‌شده</small><b>${fmt(u.used)}</b></div>
+<div class="cell"><small>زمان باقی‌مانده</small><b>${dayText(u)}</b><div class="bar" style="margin-top:8px"><i style="width:${tPct}%"></i></div></div>
+<div class="cell"><small>تاریخ انقضا</small><b>${u.exp ? fa(u.exp) : 'نامحدود'}</b></div>
+</div>${alert}</div>
+
+<div class="card sec"><h2>افزودن خودکار به برنامه</h2>
+<div class="tabs"><button id="t-android" onclick="tab('android')">اندروید</button><button id="t-ios" class="ghost" onclick="tab('ios')">آیفون / آیپد</button></div>
+<div id="p-android">${appRows(apps.android)}</div>
+<div id="p-ios" style="display:none">${appRows(apps.ios)}</div>
+<p class="mut" style="margin-top:10px">اگر برنامه باز نشد، اول آن را نصب کنید و دوباره «افزودن» را بزنید؛ یا لینک اشتراک را کپی و داخل برنامه وارد کنید.</p>
+<div class="row2"><button class="ghost" onclick="cp(SUB)">کپی لینک اشتراک</button><button class="ghost" onclick="qr()">QR کد</button></div></div>
+
+<div class="card sec"><h2>کانفیگ‌ها (${links.length})</h2>${cfgRows}</div>
 </div>
-<script>function cp(b){navigator.clipboard.writeText(b.dataset.c);var t=b.textContent;b.textContent='کپی شد';setTimeout(function(){b.textContent=t},1500)}</script></html>`;
+<div id="qm" onclick="this.style.display='none'"><div class="q" onclick="event.stopPropagation()"><div id="qb"></div><p style="margin-top:10px;font-size:13px">با برنامه اسکن کنید</p></div></div>
+${toastJs}
+<script>
+var SUB=${JSON.stringify(raw)};
+function tab(k){['android','ios'].forEach(function(x){document.getElementById('p-'+x).style.display=x===k?'':'none';document.getElementById('t-'+x).className=x===k?'':'ghost'})}
+var ua=navigator.userAgent;var ios=/iphone|ipad|ipod/i.test(ua)||(/macintosh/i.test(ua)&&navigator.maxTouchPoints>1);tab(ios?'ios':'android');
+function qr(){var m=document.getElementById('qm');m.style.display='flex';var b=document.getElementById('qb');if(b.dataset.d)return;function go(){new QRCode(b,{text:SUB,width:220,height:220});b.dataset.d=1}if(window.QRCode)go();else{var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';s.onload=go;s.onerror=function(){b.textContent='بارگذاری QR ناموفق بود'};document.head.appendChild(s)}}
+</script></html>`;
 }
 
 /* ---------------- پنل مدیریت ---------------- */
 
-const css = `
-body{font-family:tahoma,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:16px}
-.w{max-width:960px;margin:auto}
-h1{font-size:22px}
-.card{background:#1e293b;border-radius:12px;padding:14px;margin-bottom:14px}
-input,button{padding:9px 12px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-family:inherit}
-button{background:#2563eb;border:0;cursor:pointer}
-button.r{background:#dc2626}button.g{background:#475569}
-table{width:100%;border-collapse:collapse;font-size:14px}
-td,th{padding:8px;border-bottom:1px solid #334155;text-align:right;white-space:nowrap}
-.tbl{overflow-x:auto}
-.off{opacity:.5}
-label{font-size:12px;color:#94a3b8;display:block;margin-bottom:3px}
-.f{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
-.f input{width:110px}
-`;
-
 function panel(users, origin) {
-  const rows = users
+  const active = users.filter((u) => statusOf(u) === 'فعال').length;
+  const total = users.reduce((s, u) => s + u.used, 0);
+  const cards = users
     .map((u) => {
-      const sub = `${origin}/sub/${u.token}`;
-      const exp = u.exp ? new Date(u.exp).toLocaleDateString('fa-IR') : 'نامحدود';
-      const vol = `${fmt(u.used)} / ${u.lim ? fmt(u.lim) : 'نامحدود'}`;
       const st = statusOf(u);
-      const hid = (a, cls, label, extra = '') =>
-        `<form method="post" action="/panel/${a}" style="display:inline" ${extra}><input type="hidden" name="id" value="${u.id}"><button class="${cls}">${label}</button></form>`;
-      return `<tr class="${st === 'فعال' ? '' : 'off'}">
-<td>${esc(u.name)}</td><td>${vol}</td><td>${exp}</td><td>${u.configs.length}</td><td>${st}</td>
-<td><button class="g" onclick="navigator.clipboard.writeText('${sub}?raw=1');this.textContent='کپی شد'">کپی ساب</button>
-<a href="${sub}" target="_blank"><button class="g">صفحه</button></a>
-${hid('toggle', 'g', u.enabled ? 'غیرفعال' : 'فعال')}
-${hid('reset', 'g', 'ریست حجم')}
-${hid('del', 'r', 'حذف', `onsubmit="return confirm('حذف شود؟')"`)}</td></tr>`;
+      const unl = !u.lim;
+      const pct = unl ? 100 : Math.min(100, Math.round((u.used / u.lim) * 100));
+      const sub = `${origin}/sub/${u.token}`;
+      const f = (a, cls, label, extra = '') =>
+        `<form method="post" action="/panel/${a}" ${extra}><input type="hidden" name="id" value="${u.id}"><button class="${cls}">${label}</button></form>`;
+      return `<div class="u card" data-n="${esc(u.name.toLowerCase())}" data-s="${st === 'فعال' ? 'on' : 'off'}">
+<div class="uh"><div><b>${esc(u.name)}</b><div class="mut">${u.configs.length} کانفیگ · انقضا: ${u.exp ? fa(u.exp) : 'نامحدود'}</div></div><span class="badge ${stClass(st)}">${st}</span></div>
+<div class="ub"><div class="rw"><span>${fmt(u.used)} / ${unl ? 'نامحدود' : fmt(u.lim)}</span><span class="mut">${dayText(u)}</span></div><div class="bar"><i style="width:${pct}%;${unl ? 'opacity:.3' : ''}"></i></div></div>
+<div class="acts"><button class="ghost" data-c="${sub}?raw=1" onclick="cp(this.dataset.c)">کپی ساب</button><a class="btn ghost" href="${sub}" target="_blank">صفحه</a>${f('toggle', 'ghost', u.enabled ? 'غیرفعال' : 'فعال')}${f('reset', 'ghost', 'ریست حجم')}${f('del', 'danger', 'حذف', `onsubmit="return confirm('حذف شود؟')"`)}</div></div>`;
     })
     .join('');
-  return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>dnw</title><style>${css}</style>
-<div class="w"><h1>پنل dnw — کاربران: ${users.length}</h1>
-<div class="card"><form method="post" action="/panel/add" class="f">
+  return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>پنل مدیریت</title>${FONT}
+<style>${baseCss}
+.w{max-width:1040px;margin:0 auto}
+.hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.lgo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px}
+.lgo i{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--a),var(--b));display:grid;place-items:center;font-style:normal}
+.st{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.st .card{padding:14px}.st small{color:var(--mut);font-size:12px;display:block}.st b{font-size:22px;font-weight:800}
+.nf{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end}
+h2{font-size:16px;margin-bottom:12px}
+.bx{margin-bottom:14px}
+.tb{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 12px}.tb input{flex:1;min-width:180px}
+.ch{display:flex;gap:8px}.ch button{padding:9px 14px}.ch .on{background:linear-gradient(135deg,var(--a),var(--b));border:0;color:#fff}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+.u{padding:16px}
+.uh{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:12px}.uh b{font-size:16px}
+.rw{display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.acts form{display:inline}.acts button,.acts .btn{padding:8px 12px;font-size:13px}
+.empty{text-align:center;color:var(--mut);padding:40px 0}
+</style>
+<div class="w">
+<div class="hd"><div class="lgo"><i>⚡</i>پنل مدیریت</div><a class="btn ghost" href="/panel/logout">خروج</a></div>
+<div class="st">
+<div class="card"><small>کاربران</small><b>${users.length}</b></div>
+<div class="card"><small>فعال</small><b>${active}</b></div>
+<div class="card"><small>غیرفعال / منقضی</small><b>${users.length - active}</b></div>
+<div class="card"><small>مصرف کل</small><b>${fmt(total)}</b></div>
+</div>
+<div class="card bx"><h2>ساخت کاربر جدید</h2>
+<form method="post" action="/panel/add" class="nf">
 <div><label>نام</label><input name="name" required></div>
-<div><label>حجم (GB، ۰ = نامحدود)</label><input name="gb" type="number" min="0" step="0.1" value="10"></div>
+<div><label>حجم به گیگ (۰ = نامحدود)</label><input name="gb" type="number" min="0" step="0.1" value="10"></div>
 <div><label>زمان (روز، ۰ = نامحدود)</label><input name="days" type="number" min="0" value="30"></div>
 <div><label>کانفیگ در ساب</label><input name="configs" type="number" min="1" max="10" value="1"></div>
 <div><label>تعداد کاربر</label><input name="count" type="number" min="1" max="100" value="1"></div>
 <button>ساخت</button></form></div>
-<div class="card tbl"><table><tr><th>نام</th><th>مصرف / حجم</th><th>انقضا</th><th>کانفیگ</th><th>وضعیت</th><th>عملیات</th></tr>${rows}</table></div></div></html>`;
+<div class="tb"><input id="q" placeholder="جستجوی کاربر..." oninput="q=this.value.toLowerCase();ap()"><div class="ch"><button class="on" onclick="fl('all',this)">همه</button><button class="ghost" onclick="fl('on',this)">فعال</button><button class="ghost" onclick="fl('off',this)">غیرفعال</button></div></div>
+<div class="list">${cards || '<div class="empty">هنوز کاربری ساخته نشده</div>'}</div>
+</div>
+${toastJs}
+<script>var q='',f='all';function ap(){document.querySelectorAll('.u').forEach(function(e){var ok=(!q||e.dataset.n.indexOf(q)>-1)&&(f==='all'||e.dataset.s===f);e.style.display=ok?'':'none'})}function fl(k,b){f=k;document.querySelectorAll('.ch button').forEach(function(x){x.className='ghost'});b.className='on';ap()}</script></html>`;
 }
 
 const loginPage = (err = '') =>
-  `<!doctype html><html dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style>
-<div class="w" style="max-width:340px;margin-top:80px"><div class="card"><h1>ورود</h1>${err}
-<form method="post" action="/panel/login"><input name="u" placeholder="نام کاربری" style="width:100%;box-sizing:border-box;margin-bottom:10px" required><input type="password" name="p" placeholder="رمز" style="width:100%;box-sizing:border-box;margin-bottom:10px" required><button style="width:100%">ورود</button></form></div></div></html>`;
+  `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>ورود</title>${FONT}
+<style>${baseCss}
+.lw{max-width:380px;margin:12vh auto 0}
+.lg{width:62px;height:62px;border-radius:19px;background:linear-gradient(135deg,var(--a),var(--b));display:grid;place-items:center;font-size:28px;margin:0 auto 14px}
+h1{text-align:center;font-size:20px;margin-bottom:18px}
+.er{background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.35);color:#fca5a5;padding:9px 12px;border-radius:12px;margin-bottom:14px;font-size:13px;text-align:center}
+</style>
+<div class="lw card"><div class="lg">⚡</div><h1>ورود به پنل</h1>${err}
+<form method="post" action="/panel/login"><label>نام کاربری</label><input name="u" required autocomplete="username"><div style="height:12px"></div><label>رمز عبور</label><input type="password" name="p" required autocomplete="current-password"><div style="height:18px"></div><button style="width:100%">ورود</button></form></div></html>`;
 
 /* ---------------- مسیریابی ---------------- */
 
@@ -416,8 +588,11 @@ async function main(req, env, ctx) {
           },
         });
       }
-      return page(loginPage('<p style="color:#f87171">نام کاربری یا رمز اشتباه است</p>'), 401);
+      return page(loginPage('<div class="er">نام کاربری یا رمز اشتباه است</div>'), 401);
     }
+
+    if (path === '/panel/logout')
+      return new Response(null, { status: 302, headers: { location: '/panel', 'set-cookie': 'dnw=; Path=/; Max-Age=0' } });
 
     if (!(await authed(req, env))) return page(loginPage());
 
@@ -444,11 +619,12 @@ async function main(req, env, ctx) {
 
 export default {
   async fetch(req, env, ctx) {
-    if (!env.STORE) {
+    if (!env.STORE && !env.DNW) {
       return page(
         '<!doctype html><meta charset="utf-8"><body dir="rtl" style="font-family:tahoma;padding:24px">' +
-          '<h2>دیتابیس وصل نیست</h2><p>Durable Object با اسم <b>STORE</b> به Worker وصل نشده. ' +
-          'کد را با <code>npx wrangler deploy</code> و فایل <code>wrangler.toml</code> دیپلوی کنید، نه با کپی‌کردن در ویرایشگر داشبورد.</p>',
+          '<h2>دیتابیس وصل نیست</h2><p>یکی از این دو کار را انجام دهید:</p><ol>' +
+          '<li>تو داشبورد کلودفلر یک KV Namespace بسازید و در Worker → Settings → Bindings با نام متغیر <b>DNW</b> وصلش کنید.</li>' +
+          '<li>یا پروژه را با <code>wrangler deploy</code> (یا اتصال گیت‌هاب) دیپلوی کنید تا دیتابیس خودکار ساخته شود.</li></ol>',
         500
       );
     }
