@@ -406,7 +406,7 @@ h1{font-size:19px;margin-bottom:2px}
 <div id="qm" onclick="this.style.display='none'"><div class="q" onclick="event.stopPropagation()"><div id="qb"></div><p style="margin-top:10px;font-size:13px">با برنامه اسکن کنید</p></div></div>
 ${toastJs}
 <script>
-var SUB=${JSON.stringify(raw)};
+var SUB=${JSON.stringify(subUrl)};
 function tab(k){['android','ios'].forEach(function(x){document.getElementById('p-'+x).style.display=x===k?'':'none';document.getElementById('t-'+x).className=x===k?'':'ghost'})}
 var ua=navigator.userAgent;var ios=/iphone|ipad|ipod/i.test(ua)||(/macintosh/i.test(ua)&&navigator.maxTouchPoints>1);tab(ios?'ios':'android');
 function qr(){var m=document.getElementById('qm');m.style.display='flex';var b=document.getElementById('qb');if(b.dataset.d)return;function go(){new QRCode(b,{text:SUB,width:220,height:220});b.dataset.d=1}if(window.QRCode)go();else{var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';s.onload=go;s.onerror=function(){b.textContent='بارگذاری QR ناموفق بود'};document.head.appendChild(s)}}
@@ -429,7 +429,7 @@ function panel(users, origin) {
       return `<div class="u card" data-n="${esc(u.name.toLowerCase())}" data-s="${st === 'فعال' ? 'on' : 'off'}">
 <div class="uh"><div><b>${esc(u.name)}</b><div class="mut">${u.configs.length} کانفیگ · انقضا: ${u.exp ? fa(u.exp) : 'نامحدود'}</div></div><span class="badge ${stClass(st)}">${st}</span></div>
 <div class="ub"><div class="rw"><span>${fmt(u.used)} / ${unl ? 'نامحدود' : fmt(u.lim)}</span><span class="mut">${dayText(u)}</span></div><div class="bar"><i style="width:${pct}%;${unl ? 'opacity:.3' : ''}"></i></div></div>
-<div class="acts"><button class="ghost" data-c="${sub}?raw=1" onclick="cp(this.dataset.c)">کپی ساب</button><a class="btn ghost" href="${sub}" target="_blank">صفحه</a>${f('toggle', 'ghost', u.enabled ? 'غیرفعال' : 'فعال')}${f('reset', 'ghost', 'ریست حجم')}${f('del', 'danger', 'حذف', `onsubmit="return confirm('حذف شود؟')"`)}</div></div>`;
+<div class="acts"><button class="ghost" data-c="${sub}" onclick="cp(this.dataset.c)">کپی ساب</button><a class="btn ghost" href="${sub}" target="_blank">صفحه</a>${f('toggle', 'ghost', u.enabled ? 'غیرفعال' : 'فعال')}${f('reset', 'ghost', 'ریست حجم')}${f('del', 'danger', 'حذف', `onsubmit="return confirm('حذف شود؟')"`)}</div></div>`;
     })
     .join('');
   return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>پنل مدیریت</title>${FONT}
@@ -498,7 +498,9 @@ async function main(req, env, ctx) {
       const u = await store(env).getByToken(path.slice(5));
       if (!u) return new Response('Not found', { status: 404 });
       const links = buildLinks(env, url.hostname, u);
-      const html = (req.headers.get('accept') || '').includes('text/html') && !url.searchParams.has('raw');
+      const ua = req.headers.get('user-agent') || '';
+      const isApp = /v2ray|hiddify|streisand|shadowrocket|v2box|sing-box|nekobox|clash|happ|foxray|quantumult|surge|loon|stash|karing|okhttp|cfnetwork/i.test(ua);
+      const html = (req.headers.get('accept') || '').includes('text/html') && /mozilla/i.test(ua) && !isApp && !url.searchParams.has('raw');
       if (html) return page(subPage(u, links, url.origin + path));
       let info = `upload=0; download=${u.used}`;
       if (u.lim) info += `; total=${u.lim}`;
