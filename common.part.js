@@ -80,7 +80,7 @@ const CFG_FIXED = ['', '🇩🇪 𝙂𝙚𝙧𝙢𝙖𝙣𝙮', '🇺🇸 𝙐�
 const CFG_PORTS = [443, 443, 443, 443];
 const CFG_TYPES = ['vless'];
 const cfgTypeLabel = (v) => 'VLESS';
-const cfgOf = (c, i) => typeof c === 'string' ? { uuid: c, name: '', port: CFG_PORTS[i] || 443, type: 'vless', addr: '' } : { uuid: c?.uuid || '', name: c?.name || '', port: Number(c?.port) || CFG_PORTS[i] || 443, type: 'vless', addr: c?.addr || '' };
+const cfgOf = (c, i) => typeof c === 'string' ? { uuid: c, name: '', port: CFG_PORTS[i] || 443, type: 'vless', addr: '', fp: 'chrome' } : { uuid: c?.uuid || '', name: c?.name || '', port: Number(c?.port) || CFG_PORTS[i] || 443, type: 'vless', addr: c?.addr || '', fp: c?.fp || 'chrome' };
 const cfgRemainingSize = (u) => (!u.lim ? '∞' : cfgSize(Math.max(0, u.lim - u.used)));
 const cfgRemainingDays = (u) => (u.exp ? Math.max(0, Math.ceil((u.exp - Date.now()) / 864e5)) + ' 𝘿' : '∞');
 const cfgName = (u, i) => {
@@ -102,7 +102,7 @@ function buildLinks(env, host, u) {
   return u.configs.map((raw, i) => {
     const c = cfgOf(raw, i), id = c.uuid;
     const addr = c.addr || ips[i % ips.length] || host;
-    const q = new URLSearchParams({ security: 'tls', sni: host, fp: 'chrome', type: 'ws', host, path: '/ws' });
+    const q = new URLSearchParams({ security: 'tls', sni: host, fp: c.fp || 'chrome', type: 'ws', host, path: '/ws' });
     const name = encodeURIComponent(cfgName(u, i));
     if (c.type === 'vmess') {
       const json = { v: '2', ps: cfgName(u, i), add: addr, port: String(c.port), id, aid: '0', scy: 'auto', net: 'ws', type: 'none', host, path: '/ws', tls: 'tls' };
@@ -663,7 +663,9 @@ function usersBody(users, sess, origin, rs, env) {
 /* ---------------- تنظیمات کانفیگ ---------------- */
 
 function settingsBody(users, sess, origin, env) {
-  return { hd: ['تنظیمات سراسری کانفیگ', 'Global config settings', 'این تنظیمات روی هر ۴ کانفیگ تمام اشتراک‌ها اعمال می‌شود', 'These settings apply to all 4 configs of every subscription', ''], body: `<div class="card bx"><h2>${I.key}${t('تنظیمات همه کانفیگ‌ها', 'All config settings')}</h2><div class="wn">${t('هر تغییری که اینجا ذخیره کنید روی تمام کانفیگ‌های تمام اشتراک‌ها اعمال می‌شود. در این Worker فقط پروتکل VLESS فعال است.', 'Changes saved here apply to every config of every subscription. This Worker currently supports VLESS only.')}</div><form method="post" action="/panel/config-edit" class="nf"><div><label>${t('IP / دامنه مشترک', 'Shared IP / host')}</label><input name="addr" dir="ltr" placeholder="${t('خالی = دامنه پنل', 'Empty = panel hostname')}"></div><div><label>${t('پورت مشترک', 'Shared port')}</label><input name="port" type="number" min="1" max="65535" value="443" dir="ltr" required></div><div><label>${t('پروتکل', 'Protocol')}</label><select name="type" dir="ltr"><option value="vless">VLESS</option></select></div><button>${t('اعمال روی همه کانفیگ‌ها', 'Apply to all configs')}</button></form></div>` };
+  const labels = ['👤 کانفیگ اصلی', '🇩🇪 Germany', '🇺🇸 USA', '🇹🇷 Turkey'];
+  const forms = labels.map((label, i) => `<form method="post" action="/panel/config-edit" class="card" style="padding:14px"><input type="hidden" name="idx" value="${i}"><h2 style="margin-bottom:10px">${label}</h2><div class="nf"><div><label>${t('IP / دامنه این لوکیشن', 'IP / host for this location')}</label><input name="addr" dir="ltr" placeholder="${t('خالی = مقدار پیش‌فرض', 'Empty = default')}"></div><div><label>${t('پورت این لوکیشن', 'Port for this location')}</label><input name="port" type="number" min="1" max="65535" value="443" dir="ltr" required></div><div><label>${t('اثر انگشت', 'Fingerprint')}</label><select name="fp" dir="ltr"><option value="chrome">Chrome</option><option value="firefox">Firefox</option><option value="safari">Safari</option><option value="random">Random</option></select></div><div><label>${t('پروتکل', 'Protocol')}</label><select name="type" dir="ltr"><option value="vless">VLESS</option></select></div><button>${t('اعمال روی همه کانفیگ‌های این لوکیشن', 'Apply to all configs in this location')}</button></div></form>`).join('');
+  return { hd: ['تنظیمات کانفیگ‌ها', 'Config settings', 'هر ردیف فقط روی همان لوکیشن در تمام اشتراک‌ها اعمال می‌شود', 'Each row applies only to that location across all subscriptions', ''], body: `<div class="card bx"><div class="wn">${t('تنظیمات هر لوکیشن جداست؛ تغییر ترکیه روی ترکیه اعمال می‌شود و روی بقیه لوکیشن‌ها اثری ندارد. پروتکل فعال این Worker فقط VLESS است.', 'Each location is configured separately; changing Turkey affects Turkey only. This Worker supports VLESS only.')}</div><div class="two" style="margin-bottom:0">${forms}</div></div>` };
 }
 
 /* ---------------- نمایندگان ---------------- */
@@ -880,8 +882,9 @@ async function main(req, env, ctx) {
       return go('/panel/users', r && r.error ? r.error : '');
     }
     if (path === '/panel/config-edit') {
-      const fields = { addr: String(f.get('addr') || ''), port: f.get('port'), type: 'vless' };
-      const r = await s.updateAllConfigs(rid, fields);
+      const idx = Math.max(0, Math.min(3, parseInt(f.get('idx')) || 0));
+      const fields = { addr: String(f.get('addr') || ''), port: f.get('port'), fp: String(f.get('fp') || 'chrome'), type: 'vless' };
+      const r = await s.updateConfigLocation(rid, idx, fields);
       allow.t = 0;
       return go('/panel/settings', r && r.error ? r.error : '');
     }
