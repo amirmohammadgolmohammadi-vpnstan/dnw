@@ -285,16 +285,13 @@ const stPlain = (k) => ST[k];
 const cfgSize = (b) => (b ? (b >= GB ? (b / GB).toFixed(2) + ' 𝙂𝘽' : (b / 1048576).toFixed(1) + ' 𝙈𝘽') : '∞');
 const cfgDays = (u) => (u.exp ? dayText(u) + ' 𝘿' : '∞');
 const CFG_FIXED = ['', '🇩🇪 𝙂𝙚𝙧𝙢𝙖𝙣𝙮', '🇺🇸 𝙐𝙎𝘼', '🇹🇷 𝙏𝙪𝙧𝙠𝙚𝙮'];
-const CFG_PORTS = [443, 8080, 8443, 80];
-const cfgRemainingSize = (u) => (!u.lim ? '∞' : cfgSize(Math.max(0, u.lim - u.used)));
-const cfgRemainingDays = (u) => (u.exp ? Math.max(0, Math.ceil((u.exp - Date.now()) / 864e5)) + ' 𝘿' : '∞');
 const cfgName = (u, i) => {
-  if (i === 0) return `👤 𝙉𝙖𝙢𝙚: ${u.name} | 📊 𝙍𝙚𝙢𝙖𝙞𝙣: ${cfgRemainingSize(u)} | ⏳ 𝙇𝙚𝙛𝙩: ${cfgRemainingDays(u)}`;
+  if (i === 0) return `👤 𝙉𝙖𝙢𝙚: ${u.name} | 📊 𝙑𝙤𝙡𝙪𝙢𝙚: ${cfgSize(u.lim)} | ⏳ 𝙏𝙞𝙢𝙚: ${cfgDays(u)}`;
   return CFG_FIXED[i] || `👤 ${u.name} · ${i + 1}`;
 };
 
 const cfgParts = (u, i) => {
-  if (i === 0) return { t: `👤 ${u.name}`, s: `📊 ${cfgRemainingSize(u)}  ·  ⏳ ${cfgRemainingDays(u)}` };
+  if (i === 0) return { t: `👤 ${u.name}`, s: `📊 ${cfgSize(u.lim)}  ·  ⏳ ${cfgDays(u)}` };
   return { t: CFG_FIXED[i] || `👤 ${u.name} · ${i + 1}`, s: '' };
 };
 
@@ -305,8 +302,7 @@ function buildLinks(env, host, u) {
   });
   return u.configs.map((id, i) => {
     const addr = ips.length ? ips[i % ips.length] : host;
-    const port = CFG_PORTS[i] || CFG_PORTS[CFG_PORTS.length - 1];
-    return `vless://${id}@${addr}:${port}?${q}#${encodeURIComponent(cfgName(u, i))}`;
+    return `vless://${id}@${addr}:443?${q}#${encodeURIComponent(cfgName(u, i))}`;
   });
 }
 
