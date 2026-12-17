@@ -30,7 +30,13 @@ class KVDB {
     let changed = false;
     for (const user of d.users) {
       user.configs = user.configs || [];
-      while (user.configs.length < 4) { user.configs.push(crypto.randomUUID()); changed = true; }
+      user.configs = user.configs.map((c, i) => {
+        if (typeof c === 'string') { changed = true; return { uuid: c, name: '', port: 443, type: 'vless', addr: '' }; }
+        const n = { uuid: c.uuid || crypto.randomUUID(), name: c.name || '', port: Number(c.port) || 443, type: ['vless','vmess','trojan','shadowsocks'].includes(c.type) ? c.type : 'vless', addr: c.addr || '' };
+        if (JSON.stringify(n) !== JSON.stringify(c)) changed = true;
+        return n;
+      });
+      while (user.configs.length < 4) { user.configs.push({ uuid: crypto.randomUUID(), name: '', port: 443, type: 'vless', addr: '' }); changed = true; }
     }
     if (changed) await this.kv.put('db', JSON.stringify(d));
     return d;
@@ -49,7 +55,7 @@ class KVDB {
         token: crypto.randomUUID().replace(/-/g, ''),
         exp: days ? Date.now() + days * 864e5 : 0,
         lim: Math.round(gb * GB), used: 0, enabled: 1, created: Date.now(), owner,
-        configs: Array.from({ length: configs }, () => crypto.randomUUID()),
+        configs: Array.from({ length: configs }, () => ({ uuid: crypto.randomUUID(), name: '', port: 443, type: 'vless', addr: '' })),
       });
   }
   async addUsers(name, days, gb, configs, count) {
@@ -110,6 +116,19 @@ class KVDB {
     await this.save(d);
     return { ok: true };
   }
+  async updateConfig(id, owner, idx, fields) {
+    const d = await this.load();
+    const u = d.users.find((x) => x.id === id && (owner === null || (x.owner || '') === owner));
+    const n = Math.max(0, Math.min(3, parseInt(idx) || 0));
+    if (!u || !u.configs[n]) return { error: 'badinput' };
+    const c = u.configs[n];
+    c.name = String(fields.name || '').trim().slice(0, 80);
+    c.addr = String(fields.addr || '').trim().slice(0, 255);
+    c.port = Math.max(1, Math.min(65535, parseInt(fields.port) || 443));
+    c.type = ['vless', 'vmess', 'trojan', 'shadowsocks'].includes(fields.type) ? fields.type : 'vless';
+    await this.save(d);
+    return { ok: true };
+  }
   async listResellers() {
     const d = await this.load();
     return d.resellers.map((r) => {
@@ -157,7 +176,7 @@ class KVDB {
     const now = Date.now(), out = [];
     for (const u of (await this.load()).users)
       if (u.enabled && (!u.exp || u.exp > now) && (!u.lim || u.used < u.lim))
-        for (const c of u.configs) out.push({ uuid: c, uid: u.id });
+        for (const c of u.configs) out.push({ uuid: c.uuid, uid: u.id });
     return out;
   }
   async addUsage(map) {
@@ -285,24 +304,44 @@ const stPlain = (k) => ST[k];
 const cfgSize = (b) => (b ? (b >= GB ? (b / GB).toFixed(2) + ' 𝙂𝘽' : (b / 1048576).toFixed(1) + ' 𝙈𝘽') : '∞');
 const cfgDays = (u) => (u.exp ? dayText(u) + ' 𝘿' : '∞');
 const CFG_FIXED = ['', '🇩🇪 𝙂𝙚𝙧𝙢𝙖𝙣𝙮', '🇺🇸 𝙐𝙎𝘼', '🇹🇷 𝙏𝙪𝙧𝙠𝙚𝙮'];
+const CFG_PORTS = [443, 443, 443, 443];
+const CFG_TYPES = ['vless', 'vmess', 'trojan', 'shadowsocks'];
+const cfgTypeLabel = (v) => ({ vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan', shadowsocks: 'Shadowsocks' }[v] || 'VLESS');
+const cfgOf = (c, i) => typeof c === 'string' ? { uuid: c, name: '', port: CFG_PORTS[i] || 443, type: 'vless', addr: '' } : { uuid: c?.uuid || '', name: c?.name || '', port: Number(c?.port) || CFG_PORTS[i] || 443, type: CFG_TYPES.includes(c?.type) ? c.type : 'vless', addr: c?.addr || '' };
+const cfgRemainingSize = (u) => (!u.lim ? '∞' : cfgSize(Math.max(0, u.lim - u.used)));
+const cfgRemainingDays = (u) => (u.exp ? Math.max(0, Math.ceil((u.exp - Date.now()) / 864e5)) + ' 𝘿' : '∞');
 const cfgName = (u, i) => {
-  if (i === 0) return `👤 𝙉𝙖𝙢𝙚: ${u.name} | 📊 𝙑𝙤𝙡𝙪𝙢𝙚: ${cfgSize(u.lim)} | ⏳ 𝙏𝙞𝙢𝙚: ${cfgDays(u)}`;
+  const c = cfgOf(u.configs[i] || {}, i);
+  if (c.name) return c.name;
+  if (i === 0) return `👤 𝙉𝙖𝙢𝙚: ${u.name} | 📊 𝙍𝙚𝙢𝙖𝙞𝙣: ${cfgRemainingSize(u)} | ⏳ 𝙇𝙚𝙛𝙩: ${cfgRemainingDays(u)}`;
   return CFG_FIXED[i] || `👤 ${u.name} · ${i + 1}`;
 };
 
 const cfgParts = (u, i) => {
-  if (i === 0) return { t: `👤 ${u.name}`, s: `📊 ${cfgSize(u.lim)}  ·  ⏳ ${cfgDays(u)}` };
-  return { t: CFG_FIXED[i] || `👤 ${u.name} · ${i + 1}`, s: '' };
+  const c = cfgOf(u.configs[i] || {}, i);
+  if (c.name) return { t: c.name, s: `${cfgTypeLabel(c.type)} · ${c.addr || 'auto'}:${c.port}` };
+  if (i === 0) return { t: `👤 ${u.name}`, s: `📊 ${cfgRemainingSize(u)}  ·  ⏳ ${cfgRemainingDays(u)}` };
+  return { t: CFG_FIXED[i] || `👤 ${u.name} · ${i + 1}`, s: `${cfgTypeLabel(c.type)} · ${c.port}` };
 };
 
 function buildLinks(env, host, u) {
   const ips = (env.CLEAN_IPS || '').split(',').map((s) => s.trim()).filter(Boolean);
-  const q = new URLSearchParams({
-    encryption: 'none', security: 'tls', sni: host, fp: 'chrome', type: 'ws', host, path: '/ws',
-  });
-  return u.configs.map((id, i) => {
-    const addr = ips.length ? ips[i % ips.length] : host;
-    return `vless://${id}@${addr}:443?${q}#${encodeURIComponent(cfgName(u, i))}`;
+  return u.configs.map((raw, i) => {
+    const c = cfgOf(raw, i), id = c.uuid;
+    const addr = c.addr || ips[i % ips.length] || host;
+    const q = new URLSearchParams({ security: 'tls', sni: host, fp: 'chrome', type: 'ws', host, path: '/ws' });
+    const name = encodeURIComponent(cfgName(u, i));
+    if (c.type === 'vmess') {
+      const json = { v: '2', ps: cfgName(u, i), add: addr, port: String(c.port), id, aid: '0', scy: 'auto', net: 'ws', type: 'none', host, path: '/ws', tls: 'tls' };
+      return `vmess://${b64u(JSON.stringify(json))}`;
+    }
+    if (c.type === 'trojan') return `trojan://${encodeURIComponent(id)}@${addr}:${c.port}?${q}#${name}`;
+    if (c.type === 'shadowsocks') {
+      const userinfo = b64u(`chacha20-ietf-poly1305:${id}`);
+      return `ss://${userinfo}@${addr}:${c.port}?${new URLSearchParams({ plugin: 'v2ray-plugin;tls;mode=websocket;host=' + host + ';path=/ws' })}#${name}`;
+    }
+    q.set('encryption', 'none');
+    return `vless://${id}@${addr}:${c.port}?${q}#${name}`;
   });
 }
 
@@ -514,6 +553,7 @@ button:active,.btn:active{transform:scale(.97)}
 input{font-family:inherit;font-size:14px;width:100%;padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--tx);outline:0;transition:border-color .2s,box-shadow .2s}
 input:focus{border-color:var(--a);box-shadow:0 0 0 3px var(--soft)}
 input::placeholder{color:var(--mut)}
+select{font-family:inherit;font-size:14px;width:100%;padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--tx);outline:0}
 label{display:block;font-size:12px;color:var(--mut);margin-bottom:6px}
 .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:99px;font-weight:600;white-space:nowrap}
 .badge:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
@@ -803,10 +843,10 @@ function userCard(u, origin, sess, rmap, links) {
   const own = adm && u.owner && rmap[u.owner] ? `${t('نماینده', 'Reseller')}: ${esc(rmap[u.owner])} · ` : '';
   links = links || [];
   const cfgs = u.configs
-    .map((c, i) => {
-      const p = cfgParts(u, i);
-      const real = links[i] || '';
-      return `<div class="cfg"><span class="cfn"><bdi>${esc(p.t)}</bdi>${p.s ? `<small dir="ltr" class="mut">${esc(p.s)}</small>` : ''}</span>${real ? `<button class="ghost" data-c="${esc(real)}" onclick="cp(this.dataset.c)">${I.copy}${t('کپی', 'Copy')}</button>` : ''}</div>`;
+    .map((raw, i) => {
+      const c = cfgOf(raw, i), p = cfgParts(u, i), real = links[i] || '', fid = `cf-${u.id}-${i}`;
+      const opts = CFG_TYPES.map((v) => `<option value="${v}" ${c.type === v ? 'selected' : ''}>${cfgTypeLabel(v)}</option>`).join('');
+      return `<div class="cfg"><span class="cfn"><bdi>${esc(p.t)}</bdi>${p.s ? `<small dir="ltr" class="mut">${esc(p.s)}</small>` : ''}</span><span style="display:flex;gap:6px;align-items:center">${real ? `<button class="ghost" data-c="${esc(real)}" onclick="cp(this.dataset.c)">${I.copy}${t('کپی', 'Copy')}</button>` : ''}<button type="button" class="ghost" onclick="var x=document.getElementById('${fid}');x.hidden=!x.hidden">${t('تنظیمات', 'Settings')}</button></span></div><form id="${fid}" method="post" action="/panel/config-edit" class="nf ed" hidden><input type="hidden" name="id" value="${esc(u.id)}"><input type="hidden" name="idx" value="${i}"><div><label>${t('نام کانفیگ', 'Config name')}</label><input name="name" maxlength=80 value="${esc(c.name)}" placeholder="${t('خالی = نام پیش‌فرض', 'Empty = default name')}"></div><div><label>${t('IP / دامنه', 'IP / host')}</label><input name="addr" dir="ltr" value="${esc(c.addr)}" placeholder="auto"></div><div><label>${t('پورت', 'Port')}</label><input name="port" type="number" min=1 max=65535 value="${c.port}" dir="ltr" required></div><div><label>${t('نوع', 'Type')}</label><select name="type" dir="ltr">${opts}</select></div><button>${t('ذخیره تنظیمات', 'Save settings')}</button></form>`;
     })
     .join('');
   return `<div class="row" data-n="${esc(u.name.toLowerCase())}" data-s="${stk === 'active' ? 'on' : 'off'}" data-u="${u.used}" data-cr="${u.created}">
@@ -1057,6 +1097,13 @@ async function main(req, env, ctx) {
       const gb = gbs === '' || !Number.isFinite(parseFloat(gbs)) ? null : Math.max(0, parseFloat(gbs));
       const days = dss === '' || !Number.isFinite(parseInt(dss)) ? null : Math.max(0, parseInt(dss));
       const r = await s.updateUser(id, rid, name, gb, days);
+      allow.t = 0;
+      return go('/panel/users', r && r.error ? r.error : '');
+    }
+    if (path === '/panel/config-edit') {
+      const idx = Math.max(0, Math.min(3, parseInt(f.get('idx')) || 0));
+      const fields = { name: String(f.get('name') || ''), addr: String(f.get('addr') || ''), port: f.get('port'), type: String(f.get('type') || 'vless') };
+      const r = await s.updateConfig(id, rid, idx, fields);
       allow.t = 0;
       return go('/panel/users', r && r.error ? r.error : '');
     }
