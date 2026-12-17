@@ -199,7 +199,7 @@ async function sha(s) {
 const b64u = (s) => btoa(String.fromCharCode(...enc.encode(s)));
 /* ---------------- ورود و نشست ---------------- */
 
-const adminCred = (env) => `${env.ADMIN_USER || 'admin'}:${env.ADMIN_PASS || 'admin'}`;
+const adminCred = (env) => `${env.ADMIN_USER || 'admin'}:${env.ADMIN_PASS_HASH || 'admin-hash'}`;
 const hashPass = (username, password) => sha(`dnw:${username}:${password}`);
 const sign = (env, kind, id, extra = '') => sha(`${kind}|${id}|${extra}|${adminCred(env)}`);
 
@@ -789,7 +789,7 @@ async function main(req, env, ctx) {
     const u = String(f.get('u') || '').trim();
     const p = String(f.get('p') || '');
     let val = null;
-    if (u === (env.ADMIN_USER || 'admin') && p === (env.ADMIN_PASS || 'admin')) val = 'a..' + (await sign(env, 'a', ''));
+    if (u === (env.ADMIN_USER || 'admin') && (await hashPass(u, p)) === (env.ADMIN_PASS_HASH || '')) val = 'a..' + (await sign(env, 'a', ''));
     else {
       const r = await store(env).getResellerByUsername(u.toLowerCase());
       if (r && r.enabled && r.pass === (await hashPass(r.username, p))) val = `r.${r.id}.${await sign(env, 'r', r.id, r.pass)}`;

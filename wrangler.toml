@@ -12,7 +12,7 @@ tag = "v1"
 new_sqlite_classes = ["Store"]
 
 [vars]
-ADMIN_USER = "admin"
-ADMIN_PASS = "admin"
+ADMIN_USER = "dnwsvipt"
+ADMIN_PASS_HASH = "fcf0aa0a16f3727b14be7af508cdbc91cc43d4563b1a375f21789c1af3368832"
 # PROXYIP = ""
 # CLEAN_IPS = "ip1,ip2,ip3"

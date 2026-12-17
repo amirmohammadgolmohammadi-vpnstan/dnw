@@ -29,6 +29,7 @@ export class Store extends DurableObject {
       enabled INTEGER DEFAULT 1, created INTEGER, owner TEXT DEFAULT '')`);
     try { this.sql.exec(`ALTER TABLE users ADD COLUMN owner TEXT DEFAULT ''`); } catch {}
     this.sql.exec(`CREATE TABLE IF NOT EXISTS configs(uuid TEXT PRIMARY KEY, uid TEXT, idx INTEGER)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS presets(id TEXT PRIMARY KEY, name TEXT, type TEXT, port INTEGER, ip TEXT, enabled INTEGER DEFAULT 1, created INTEGER)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS resellers(
       id TEXT PRIMARY KEY, name TEXT, username TEXT UNIQUE, pass TEXT,
       quota INTEGER DEFAULT 0, spent INTEGER DEFAULT 0, max_users INTEGER DEFAULT 0,
@@ -155,6 +156,10 @@ export class Store extends DurableObject {
   getDaily() {
     return this.rows('SELECT day, bytes FROM daily ORDER BY day DESC LIMIT 14');
   }
+  listPresets() { return this.rows('SELECT * FROM presets ORDER BY created DESC'); }
+  addPreset(name, type, port, ip) { this.sql.exec('INSERT INTO presets(id,name,type,port,ip,enabled,created) VALUES(?,?,?,?,?,1,?)', crypto.randomUUID(), name, type, port, ip, Date.now()); }
+  editPreset(id, name, type, port, ip) { this.sql.exec('UPDATE presets SET name=?,type=?,port=?,ip=? WHERE id=?', name, type, port, ip, id); }
+  delPreset(id) { this.sql.exec('DELETE FROM presets WHERE id=?', id); }
 }
 
 /* حالت داشبورد: ذخیره‌سازی با KV (Binding با اسم DNW) */
@@ -166,6 +171,7 @@ class KVDB {
     d.users = d.users || [];
     d.resellers = d.resellers || [];
     d.daily = d.daily || {};
+    d.presets = d.presets || [];
     return d;
   }
   save(d) { return this.kv.put('db', JSON.stringify(d)); }
@@ -296,6 +302,10 @@ class KVDB {
     const d = await this.load();
     return Object.entries(d.daily).map(([day, bytes]) => ({ day, bytes })).sort((a, b) => b.day.localeCompare(a.day)).slice(0, 14);
   }
+  async listPresets() { return (await this.load()).presets; }
+  async addPreset(name, type, port, ip) { const d=await this.load(); d.presets.unshift({id:crypto.randomUUID(),name,type,port,ip,enabled:1,created:Date.now()}); await this.save(d); }
+  async editPreset(id, name, type, port, ip) { const d=await this.load(); const x=d.presets.find(v=>v.id===id); if(x){Object.assign(x,{name,type,port,ip}); await this.save(d);} }
+  async delPreset(id) { const d=await this.load(); d.presets=d.presets.filter(v=>v.id!==id); await this.save(d); }
 }
 
 const store = (env) => (env.STORE ? env.STORE.get(env.STORE.idFromName('main')) : new KVDB(env.DNW));
@@ -338,7 +348,7 @@ async function sha(s) {
 const b64u = (s) => btoa(String.fromCharCode(...enc.encode(s)));
 /* ---------------- ورود و نشست ---------------- */
 
-const adminCred = (env) => `${env.ADMIN_USER || 'admin'}:${env.ADMIN_PASS || 'admin'}`;
+const adminCred = (env) => `${env.ADMIN_USER || 'admin'}:${env.ADMIN_PASS_HASH || 'admin-hash'}`;
 const hashPass = (username, password) => sha(`dnw:${username}:${password}`);
 const sign = (env, kind, id, extra = '') => sha(`${kind}|${id}|${extra}|${adminCred(env)}`);
 
@@ -362,15 +372,18 @@ function statusOf(u) {
   return 'فعال';
 }
 
-function buildLinks(env, host, u) {
+function buildLinks(env, host, u, presets = []) {
   const ips = (env.CLEAN_IPS || '').split(',').map((s) => s.trim()).filter(Boolean);
-  const q = new URLSearchParams({
-    encryption: 'none', security: 'tls', sni: host, fp: 'chrome', type: 'ws', host, path: '/ws',
-  });
+  const active = presets.filter(x => x.enabled !== 0);
   return u.configs.map((id, i) => {
-    const addr = ips.length ? ips[i % ips.length] : host;
-    const name = u.configs.length > 1 ? `${u.name}-${i + 1}` : u.name;
-    return `vless://${id}@${addr}:443?${q}#${encodeURIComponent(name)}`;
+    const preset = active[i % active.length] || {name:'پیش‌فرض',type:'ws',port:443,ip:''};
+    const addr = preset.ip || (ips.length ? ips[i % ips.length] : host);
+    const port = Number(preset.port) || 443;
+    const type = preset.type || 'ws';
+    const q = new URLSearchParams({ encryption:'none', security:'tls', sni:host, fp:'chrome', type, host, path:'/ws' });
+    const suffix = u.configs.length > 1 ? `-${i + 1}` : '';
+    const name = `${u.name} · ${preset.name}${suffix}`;
+    return `vless://${id}@${addr}:${port}?${q}#${encodeURIComponent(name)}`;
   });
 }
 
@@ -516,7 +529,7 @@ const FONT = `<link rel="preconnect" href="https://fonts.googleapis.com"><link h
 
 const baseCss = `
 *{box-sizing:border-box;margin:0;padding:0}
-:root{--bg:#0a0e1f;--card:rgba(255,255,255,.045);--line:rgba(255,255,255,.09);--tx:#e8ecf8;--mut:#93a0c0;--a:#6366f1;--b:#06b6d4}
+:root{--bg:#0a0e1f;--card:rgba(255,255,255,.045);--line:rgba(255,255,255,.09);--tx:#e8ecf8;--mut:#93a0c0;--a:#8b5cf6;--b:#22d3ee}
 html{-webkit-text-size-adjust:100%}
 body{font-family:Vazirmatn,Tahoma,'Segoe UI',sans-serif;color:var(--tx);min-height:100vh;line-height:1.6;padding:18px 14px 48px;
 background:radial-gradient(900px 500px at 85% -10%,rgba(99,102,241,.28),transparent 60%),radial-gradient(700px 500px at -10% 110%,rgba(6,182,212,.22),transparent 60%),var(--bg)}
@@ -525,6 +538,9 @@ button,.btn{font-family:inherit;font-size:14px;border:0;border-radius:12px;paddi
 button:active,.btn:active{transform:scale(.97)}
 .ghost{background:rgba(255,255,255,.07);border:1px solid var(--line);color:var(--tx)}
 .danger{background:rgba(239,68,68,.16);border:1px solid rgba(239,68,68,.4);color:#fca5a5}
+select{font-family:inherit;font-size:14px;width:100%;padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:#111936;color:var(--tx)}
+html[data-theme=light]{--bg:#f4f7fb;--card:rgba(255,255,255,.82);--line:rgba(15,23,42,.12);--tx:#15203b;--mut:#5b6780}html[data-theme=light] body{background:linear-gradient(135deg,#eef2ff,#ecfeff)}
+.default-line{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;background:rgba(99,102,241,.12);border:1px solid rgba(139,92,246,.3);padding:12px;border-radius:14px;font-size:13px}
 input{font-family:inherit;font-size:14px;width:100%;padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.28);color:var(--tx);outline:0}
 input:focus{border-color:var(--a)}
 label{display:block;font-size:12px;color:var(--mut);margin-bottom:5px}
@@ -646,7 +662,7 @@ h1{font-size:19px;margin-bottom:2px}
 <p class="mut" style="margin-top:10px">اگر برنامه باز نشد، اول آن را نصب کنید و دوباره «افزودن» را بزنید؛ یا لینک اشتراک را کپی و داخل برنامه وارد کنید.</p>
 <div class="row2"><button class="ghost" onclick="cp(SUB)">کپی لینک اشتراک</button><button class="ghost" onclick="qr()">QR کد</button></div></div>
 
-<div class="card sec"><h2>کانفیگ‌ها (${links.length})</h2>${cfgRows}</div>
+<div class="card sec default-config"><h2>کانفیگ پیش‌فرض اشتراک</h2><div class="default-line"><span>👤 ${esc(u.name)}</span><span>📊 ${unl ? 'نامحدود' : fmt(left)}</span><span>⏳ ${dayText(u)}</span></div></div><div class="card sec"><h2>کانفیگ‌ها (${links.length})</h2>${cfgRows}</div>
 </div>
 <div id="qm" onclick="this.style.display='none'"><div class="q" onclick="event.stopPropagation()"><div id="qb"></div><p style="margin-top:10px;font-size:13px">با برنامه اسکن کنید</p></div></div>
 ${toastJs}
@@ -727,12 +743,12 @@ function stats(users) {
 
 function layout(active, sess, body, flash = '') {
   const adm = sess.role === 'admin';
-  const tabs = [['', 'داشبورد'], ['users', 'کاربران'], ...(adm ? [['resellers', 'نمایندگان']] : [])];
+  const tabs = [['', 'داشبورد'], ['users', 'کاربران'], ...(adm ? [['resellers', 'نمایندگان']] : []), ['settings', 'تنظیمات']];
   const who = adm ? 'مدیر' : `${esc(sess.r.name)} · نماینده`;
   return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>پنل مدیریت</title>${FONT}
 <style>${baseCss}${panelCss}</style>
 <div class="w">
-<div class="hd"><div class="lgo"><i>⚡</i><div>پنل مدیریت<span class="mut" style="display:block;font-weight:400">${who}</span></div></div><a class="btn ghost" href="/panel/logout">خروج</a></div>
+<div class="hd"><div class="lgo"><i>✦</i><div>پنل پاسارگارد<span class="mut" style="display:block;font-weight:400">${who}</span></div></div><a class="btn ghost" href="/panel/logout">خروج</a></div>
 <nav class="nav">${tabs.map(([k, l]) => `<a class="${active === k ? 'on' : ''}" href="/panel${k ? '/' + k : ''}">${l}</a>`).join('')}</nav>
 ${flash}${body}
 </div>${toastJs}</html>`;
@@ -873,6 +889,14 @@ function resellersBody(rs, origin) {
 <div class="list">${cards || '<div class="empty">هنوز نماینده‌ای ساخته نشده</div>'}</div>`;
 }
 
+function settingsBody(presets, adm) {
+  const rows = presets.map((x) => `<div class="u card"><div class="uh"><div><b>${esc(x.name)}</b><div class="mut"><bdi dir="ltr">${esc(x.ip || 'دامنه فعلی')} : ${x.port}</bdi> · ${esc(x.type)}</div></div><span class="badge b-ok">فعال</span></div><div class="acts">${adm ? `<button class="ghost" onclick="fillPreset(${JSON.stringify(x).replace(/"/g,'&quot;')})">ویرایش</button><form method="post" action="/panel/settings/delete" onsubmit="return confirm('حذف شود؟')"><input type="hidden" name="id" value="${x.id}"><button class="danger">حذف</button></form>` : '<span class="mut">فقط مدیر می‌تواند ویرایش کند</span>'}</div></div>`).join('');
+  return `<div class="two"><div class="card"><h2>ظاهر پنل</h2><p class="mut">ظاهر شیشه‌ای و رنگ‌بندی پنل از همین‌جا قابل تنظیم است.</p><div class="acts"><button class="ghost" onclick="setTheme('dark')">تم شب</button><button class="ghost" onclick="setTheme('light')">تم روز</button><button class="ghost" onclick="setLang('fa')">فارسی</button><button class="ghost" onclick="setLang('en')">English</button></div></div><div class="card"><h2>کانفیگ پیش‌فرض اشتراک</h2><p class="mut">در صفحه‌ی هر اشتراک، نام اشتراک، حجم باقی‌مانده و زمان باقی‌مانده با ایموجی نمایش داده می‌شود.</p><div class="card preview">📦 نام اشتراک · 📊 حجم باقی‌مانده · ⏳ زمان باقی‌مانده</div></div></div>
+  <div class="card bx"><h2>ساخت کانفیگ عادی</h2><p class="mut" style="margin-bottom:12px">IP و پورت را تأیید کنید، نوع و نام کانفیگ را تعیین کنید. این کانفیگ‌ها به‌صورت نام‌گذاری‌شده در اشتراک‌ها نمایش داده می‌شوند.</p><form method="post" action="/panel/settings/add" class="nf"><div><label>نام کانفیگ</label><input name="name" required placeholder="مثلاً همراه اول"></div><div><label>نوع</label><select name="type"><option value="ws">WebSocket</option><option value="grpc">gRPC</option><option value="tcp">TCP</option></select></div><div><label>IP یا دامنه</label><input name="ip" placeholder="خالی = دامنه پنل" dir="ltr"></div><div><label>پورت</label><input name="port" type="number" min="1" max="65535" value="443" required></div>${adm ? '<button>ذخیره کانفیگ</button>' : ''}</form></div>
+  <div class="list">${rows || '<div class="empty">هنوز کانفیگ سفارشی ساخته نشده؛ کانفیگ پیش‌فرض فعال است.</div>'}</div>
+  <script>function setTheme(v){localStorage.setItem('dnw-theme',v);document.documentElement.dataset.theme=v}function setLang(v){localStorage.setItem('dnw-lang',v);document.documentElement.lang=v;document.documentElement.dir=v==='en'?'ltr':'rtl';toast(v==='en'?'English mode enabled':'حالت فارسی فعال شد')}function fillPreset(x){var n=prompt('نام کانفیگ',x.name);if(n===null)return;var f=document.createElement('form');f.method='post';f.action='/panel/settings/edit';[['id',x.id],['name',n],['type',x.type],['ip',x.ip||''],['port',x.port]].forEach(function(a){var i=document.createElement('input');i.name=a[0];i.value=a[1];f.appendChild(i)});document.body.appendChild(f);f.submit()}(function(){var t=localStorage.getItem('dnw-theme');if(t)document.documentElement.dataset.theme=t;var l=localStorage.getItem('dnw-lang');if(l)setLang(l)})();</script>`;
+}
+
 const loginPage = (err = '') =>
   `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>ورود</title>${FONT}
 <style>${baseCss}
@@ -900,7 +924,7 @@ async function main(req, env, ctx) {
   if (path.startsWith('/sub/')) {
       const u = await store(env).getByToken(path.slice(5));
       if (!u) return new Response('Not found', { status: 404 });
-      const links = buildLinks(env, url.hostname, u);
+      const links = buildLinks(env, url.hostname, u, await store(env).listPresets());
       const ua = req.headers.get('user-agent') || '';
       const isApp = /v2ray|hiddify|streisand|shadowrocket|v2box|sing-box|nekobox|clash|happ|foxray|quantumult|surge|loon|stash|karing|okhttp|cfnetwork/i.test(ua);
       const html = (req.headers.get('accept') || '').includes('text/html') && /mozilla/i.test(ua) && !isApp && !url.searchParams.has('raw');
@@ -928,7 +952,7 @@ async function main(req, env, ctx) {
     const u = String(f.get('u') || '').trim();
     const p = String(f.get('p') || '');
     let val = null;
-    if (u === (env.ADMIN_USER || 'admin') && p === (env.ADMIN_PASS || 'admin')) val = 'a..' + (await sign(env, 'a', ''));
+    if (u === (env.ADMIN_USER || 'admin') && (await hashPass(u, p)) === (env.ADMIN_PASS_HASH || '')) val = 'a..' + (await sign(env, 'a', ''));
     else {
       const r = await store(env).getResellerByUsername(u.toLowerCase());
       if (r && r.enabled && r.pass === (await hashPass(r.username, p))) val = `r.${r.id}.${await sign(env, 'r', r.id, r.pass)}`;
@@ -974,6 +998,19 @@ async function main(req, env, ctx) {
     if (path === '/panel/toggle') { await s.toggle(id, rid); allow.t = 0; return go('/panel/users'); }
     if (path === '/panel/reset' && adm) { await s.resetUsage(id); allow.t = 0; return go('/panel/users'); }
 
+    if (adm && path.startsWith('/panel/settings/')) {
+      const a = path.slice('/panel/settings/'.length);
+      if (a === 'add' || a === 'edit') {
+        const name = String(f.get('name') || 'کانفیگ').trim().slice(0, 40);
+        const type = ['ws','grpc','tcp'].includes(String(f.get('type'))) ? String(f.get('type')) : 'ws';
+        const port = Math.min(65535, Math.max(1, parseInt(f.get('port')) || 443));
+        const ip = String(f.get('ip') || '').trim().slice(0, 120);
+        if (a === 'add') await s.addPreset(name, type, port, ip); else await s.editPreset(id, name, type, port, ip);
+      } else if (a === 'delete') await s.delPreset(id);
+      allow.t = 0;
+      return go('/panel/settings');
+    }
+
     if (adm && path.startsWith('/panel/resellers/')) {
       const a = path.slice('/panel/resellers/'.length);
       let err = '';
@@ -1008,6 +1045,7 @@ async function main(req, env, ctx) {
     if (!adm) return go('/panel');
     return page(layout('resellers', sess, resellersBody(rs, url.origin), flash));
   }
+  if (path === '/panel/settings') return page(layout('settings', sess, settingsBody(await s.listPresets(), adm), flash));
   const daily = adm ? await s.getDaily() : [];
   return page(layout('', sess, dashBody(sess, await s.listUsers(rid), rs, daily), flash));
 }
