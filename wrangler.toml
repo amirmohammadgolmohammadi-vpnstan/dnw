@@ -13,6 +13,6 @@ new_sqlite_classes = ["Store"]
 
 [vars]
 ADMIN_USER = "dnwsvipt"
-ADMIN_PASS_HASH = "fcf0aa0a16f3727b14be7af508cdbc91cc43d4563b1a375f21789c1af3368832"
+ADMIN_PASS = "6219861455677624"
 # PROXYIP = ""
 # CLEAN_IPS = "ip1,ip2,ip3"

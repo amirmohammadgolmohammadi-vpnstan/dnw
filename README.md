@@ -30,7 +30,7 @@ npx wrangler login
 npx wrangler deploy
 ```
 
-پنل: `https://<دامنه>/panel`  (پیش‌فرض: `admin` / `admin`)
+پنل: `https://<دامنه>/panel`  (نام کاربری: `dnwsvipt`)
 
 ## تغییر رمز (حتما انجام بدید)
 ```bash

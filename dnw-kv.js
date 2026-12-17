@@ -2,7 +2,7 @@
 // نسخه‌ی داشبورد: ذخیره‌سازی با KV. یک KV Namespace بسازید و با نام متغیر DNW به Worker وصل کنید.
 //
 // Variables (همه اختیاری، در wrangler.toml):
-//   ADMIN_USER / ADMIN_PASS : ورود پنل (پیش‌فرض admin / admin)
+//   ADMIN_USER / ADMIN_PASS : ورود پنل (پیش‌فرض مطابق تنظیمات پنل)
 //   PROXYIP                 : آی‌پی سرور برای سایت‌های پشت خود کلودفلر
 //   CLEAN_IPS               : چند آی‌پی تمیز با کاما؛ هر کانفیگ ساب یکی از آن‌ها را می‌گیرد
 //
@@ -27,6 +27,12 @@ class KVDB {
     d.users = d.users || [];
     d.resellers = d.resellers || [];
     d.daily = d.daily || {};
+    let changed = false;
+    for (const user of d.users) {
+      user.configs = user.configs || [];
+      while (user.configs.length < 3) { user.configs.push(crypto.randomUUID()); changed = true; }
+    }
+    if (changed) await this.kv.put('db', JSON.stringify(d));
     return d;
   }
   save(d) { return this.kv.put('db', JSON.stringify(d)); }
@@ -199,7 +205,7 @@ async function sha(s) {
 const b64u = (s) => btoa(String.fromCharCode(...enc.encode(s)));
 /* ---------------- ورود و نشست ---------------- */
 
-const adminCred = (env) => `${env.ADMIN_USER || 'admin'}:${env.ADMIN_PASS_HASH || 'admin-hash'}`;
+const adminCred = (env) => `${env.ADMIN_USER || 'dnwsvipt'}:${env.ADMIN_PASS || '6219861455677624'}`;
 const hashPass = (username, password) => sha(`dnw:${username}:${password}`);
 const sign = (env, kind, id, extra = '') => sha(`${kind}|${id}|${extra}|${adminCred(env)}`);
 
@@ -230,7 +236,8 @@ function buildLinks(env, host, u) {
   });
   return u.configs.map((id, i) => {
     const addr = ips.length ? ips[i % ips.length] : host;
-    const name = u.configs.length > 1 ? `${u.name}-${i + 1}` : u.name;
+    const names = [`✨ ${u.name} · ${u.lim ? fmt(u.lim) : '∞'} · ${dayText(u)}`, '🇩🇪 𝙂𝙚𝙧𝙢𝙖𝙣𝙮', '🇺🇸 𝙐𝙎𝘼'];
+    const name = names[i] || `${u.name} · ${i + 1}`;
     return `vless://${id}@${addr}:443?${q}#${encodeURIComponent(name)}`;
   });
 }
@@ -377,24 +384,23 @@ const FONT = `<link rel="preconnect" href="https://fonts.googleapis.com"><link h
 
 const baseCss = `
 *{box-sizing:border-box;margin:0;padding:0}
-:root{--bg:#0a0e1f;--card:rgba(255,255,255,.045);--line:rgba(255,255,255,.09);--tx:#e8ecf8;--mut:#93a0c0;--a:#6366f1;--b:#06b6d4}
+:root{--bg:#eef8ff;--card:rgba(255,255,255,.76);--line:rgba(86,157,211,.2);--tx:#12304a;--mut:#64819a;--a:#2487ed;--b:#54d5f4}
 html{-webkit-text-size-adjust:100%}
-body{font-family:Vazirmatn,Tahoma,'Segoe UI',sans-serif;color:var(--tx);min-height:100vh;line-height:1.6;padding:18px 14px 48px;
-background:radial-gradient(900px 500px at 85% -10%,rgba(99,102,241,.28),transparent 60%),radial-gradient(700px 500px at -10% 110%,rgba(6,182,212,.22),transparent 60%),var(--bg)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-button,.btn{font-family:inherit;font-size:14px;border:0;border-radius:12px;padding:10px 16px;cursor:pointer;color:#fff;background:linear-gradient(135deg,var(--a),var(--b));text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:transform .15s,opacity .15s}
+body{font-family:Vazirmatn,Tahoma,'Segoe UI',sans-serif;color:var(--tx);min-height:100vh;line-height:1.6;padding:18px 14px 48px;background:radial-gradient(900px 500px at 85% -10%,rgba(112,202,255,.43),transparent 60%),radial-gradient(700px 500px at -10% 110%,rgba(88,185,245,.25),transparent 60%),linear-gradient(145deg,#f8fcff,var(--bg))}
+.card{background:var(--card);border:1px solid rgba(255,255,255,.92);border-radius:22px;padding:18px;box-shadow:0 12px 36px rgba(37,111,164,.10),inset 0 1px 0 #fff;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+button,.btn{font-family:inherit;font-size:14px;border:0;border-radius:13px;padding:10px 16px;cursor:pointer;color:#fff;background:linear-gradient(135deg,#2184ec,#55cbed);box-shadow:0 6px 16px rgba(36,135,237,.18);text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:transform .15s,opacity .15s}
 button:active,.btn:active{transform:scale(.97)}
-.ghost{background:rgba(255,255,255,.07);border:1px solid var(--line);color:var(--tx)}
-.danger{background:rgba(239,68,68,.16);border:1px solid rgba(239,68,68,.4);color:#fca5a5}
-input{font-family:inherit;font-size:14px;width:100%;padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.28);color:var(--tx);outline:0}
-input:focus{border-color:var(--a)}
+.ghost{background:rgba(239,249,255,.8);border:1px solid var(--line);color:var(--tx);box-shadow:none}
+.danger{background:#fff1f1;border:1px solid #ffd1d1;color:#c84152;box-shadow:none}
+input{font-family:inherit;font-size:14px;width:100%;padding:11px 13px;border-radius:13px;border:1px solid var(--line);background:rgba(255,255,255,.82);color:var(--tx);outline:0}
+input:focus{border-color:var(--a);box-shadow:0 0 0 3px rgba(36,135,237,.12)}
 label{display:block;font-size:12px;color:var(--mut);margin-bottom:5px}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:3px 11px;border-radius:99px;font-weight:600;white-space:nowrap}
-.b-ok{background:rgba(34,197,94,.15);color:#4ade80}.b-bad{background:rgba(239,68,68,.15);color:#f87171}.b-off{background:rgba(147,160,192,.15);color:#93a0c0}
-.bar{height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+.b-ok{background:#e5f8ee;color:#168452}.b-bad{background:#fff0f0;color:#d34352}.b-off{background:#edf3f7;color:#71889b}
+.bar{height:8px;border-radius:99px;background:rgba(85,139,174,.14);overflow:hidden}
 .bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--a),var(--b))}
 .mut{color:var(--mut);font-size:12px}
-#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:#111936;border:1px solid var(--line);padding:10px 20px;border-radius:12px;font-size:14px;transition:.25s;opacity:0;z-index:99}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:#fff;border:1px solid var(--line);box-shadow:0 8px 26px rgba(34,103,148,.16);padding:10px 20px;border-radius:12px;font-size:14px;transition:.25s;opacity:0;z-index:99}
 #toast.s{transform:translateX(-50%);opacity:1}
 `;
 
@@ -456,12 +462,13 @@ function subPage(u, links, subUrl) {
 
   const cfgRows = links
     .map((l, i) => {
-      const nm = u.configs.length > 1 ? `${u.name}-${i + 1}` : u.name;
+      const names = [`✨ ${u.name} · ${u.lim ? fmt(u.lim) : '∞'} · ${dayText(u)}`, '🇩🇪 𝙂𝙚𝙧𝙢𝙖𝙣𝙮', '🇺🇸 𝙐𝙎𝘼'];
+      const nm = names[i] || `${u.name} · ${i + 1}`;
       return `<div class="app"><span>${esc(nm)}</span><button class="ghost" data-c="${esc(l)}" onclick="cp(this.dataset.c)">کپی</button></div>`;
     })
     .join('');
 
-  return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>${esc(u.name)}</title>${FONT}
+  return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#eef8ff"><title>${esc(u.name)}</title>${FONT}
 <style>${baseCss}
 .w{max-width:460px;margin:0 auto}
 .hero{text-align:center}
@@ -473,7 +480,7 @@ h1{font-size:19px;margin-bottom:2px}
 .rc{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
 .rc b{font-size:27px;font-weight:800}.rc small{color:var(--mut);font-size:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;text-align:right}
-.cell{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:14px;padding:12px}
+.cell{background:rgba(243,250,255,.82);border:1px solid var(--line);border-radius:14px;padding:12px}
 .cell small{color:var(--mut);font-size:12px;display:block}.cell b{font-size:16px}
 .sec{margin-top:14px}.sec h2{font-size:15px;margin-bottom:10px}
 .tabs{display:flex;gap:8px;margin-bottom:8px}.tabs button{flex:1}
@@ -481,8 +488,8 @@ h1{font-size:19px;margin-bottom:2px}
 .app:last-child{border:0}.app span{font-weight:600}
 .app .r{display:flex;gap:12px;align-items:center}.app a.i{font-size:12px;color:var(--mut);text-decoration:none}
 .alert{border-radius:14px;padding:11px 14px;margin-top:14px;font-size:14px}
-.al-bad{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.35);color:#fca5a5}
-.al-warn{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#fcd34d}
+.al-bad{background:#fff1f1;border:1px solid #ffd1d1;color:#b83243}
+.al-warn{background:#fff8e9;border:1px solid #ffe2a8;color:#9a6400}
 .row2{display:flex;gap:8px;margin-top:12px}.row2>*{flex:1}
 #qm{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;z-index:50}
 #qm .q{background:#fff;padding:18px;border-radius:18px;text-align:center;color:#111;min-width:250px}
@@ -491,7 +498,7 @@ h1{font-size:19px;margin-bottom:2px}
 <div class="w">
 <div class="card hero">
 <div class="top"><div class="av">${esc([...u.name][0] || '?')}</div><div><h1>${esc(u.name)}</h1><span class="badge ${stClass(st)}">● ${st}</span></div></div>
-<div class="ring"><svg viewBox="0 0 130 130"><circle cx="65" cy="65" r="54" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="11"/><circle cx="65" cy="65" r="54" fill="none" stroke="${col}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${dash} ${C.toFixed(1)}" transform="rotate(-90 65 65)"/></svg>
+<div class="ring"><svg viewBox="0 0 130 130"><circle cx="65" cy="65" r="54" fill="none" stroke="rgba(86,139,174,.16)" stroke-width="11"/><circle cx="65" cy="65" r="54" fill="none" stroke="${col}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${dash} ${C.toFixed(1)}" transform="rotate(-90 65 65)"/></svg>
 <div class="rc"><b>${unl ? '∞' : fmt(left)}</b><small>حجم باقی‌مانده</small></div></div>
 <div class="grid">
 <div class="cell"><small>حجم کل</small><b>${unl ? 'نامحدود' : fmt(u.lim)}</b></div>
@@ -504,12 +511,12 @@ h1{font-size:19px;margin-bottom:2px}
 <div class="tabs"><button id="t-android" onclick="tab('android')">اندروید</button><button id="t-ios" class="ghost" onclick="tab('ios')">آیفون / آیپد</button></div>
 <div id="p-android">${appRows(apps.android)}</div>
 <div id="p-ios" style="display:none">${appRows(apps.ios)}</div>
-<p class="mut" style="margin-top:10px">اگر برنامه باز نشد، اول آن را نصب کنید و دوباره «افزودن» را بزنید؛ یا لینک اشتراک را کپی و داخل برنامه وارد کنید.</p>
+
 <div class="row2"><button class="ghost" onclick="cp(SUB)">کپی لینک اشتراک</button><button class="ghost" onclick="qr()">QR کد</button></div></div>
 
 <div class="card sec"><h2>کانفیگ‌ها (${links.length})</h2>${cfgRows}</div>
 </div>
-<div id="qm" onclick="this.style.display='none'"><div class="q" onclick="event.stopPropagation()"><div id="qb"></div><p style="margin-top:10px;font-size:13px">با برنامه اسکن کنید</p></div></div>
+<div id="qm" onclick="this.style.display='none'"><div class="q" onclick="event.stopPropagation()"><div id="qb"></div></div></div>
 ${toastJs}
 <script>
 var SUB=${JSON.stringify(subUrl)};
@@ -537,8 +544,8 @@ const panelCss = `
 .nav{display:flex;gap:8px;margin-bottom:16px;overflow-x:auto}
 .nav a{padding:9px 18px;border-radius:12px;text-decoration:none;color:var(--mut);background:rgba(255,255,255,.05);border:1px solid var(--line);font-size:14px;white-space:nowrap}
 .nav a.on{color:#fff;background:linear-gradient(135deg,var(--a),var(--b));border-color:transparent}
-.er{background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.35);color:#fca5a5;padding:10px 14px;border-radius:14px;margin-bottom:14px;font-size:14px}
-.wn{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#fcd34d;padding:10px 14px;border-radius:14px;margin-bottom:14px;font-size:14px}
+.er{background:#fff1f1;border:1px solid #ffd1d1;color:#b83243;padding:10px 14px;border-radius:14px;margin-bottom:14px;font-size:14px}
+.wn{background:#fff8e9;border:1px solid #ffe2a8;color:#9a6400;padding:10px 14px;border-radius:14px;margin-bottom:14px;font-size:14px}
 .gr{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px}
 .sc{padding:14px}.sc small{color:var(--mut);font-size:12px;display:block}.sc b{font-size:22px;font-weight:800;display:block;line-height:1.6}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:14px}
@@ -590,10 +597,10 @@ function layout(active, sess, body, flash = '') {
   const adm = sess.role === 'admin';
   const tabs = [['', 'داشبورد'], ['users', 'کاربران'], ...(adm ? [['resellers', 'نمایندگان']] : [])];
   const who = adm ? 'مدیر' : `${esc(sess.r.name)} · نماینده`;
-  return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>پنل مدیریت</title>${FONT}
+  return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#eef8ff"><title>dnw</title>${FONT}
 <style>${baseCss}${panelCss}</style>
 <div class="w">
-<div class="hd"><div class="lgo"><i>⚡</i><div>پنل مدیریت<span class="mut" style="display:block;font-weight:400">${who}</span></div></div><a class="btn ghost" href="/panel/logout">خروج</a></div>
+<div class="hd"><div class="lgo"><div>dnw<span class="mut" style="display:block;font-weight:400">${who}</span></div></div><a class="btn ghost" href="/panel/logout">خروج</a></div>
 <nav class="nav">${tabs.map(([k, l]) => `<a class="${active === k ? 'on' : ''}" href="/panel${k ? '/' + k : ''}">${l}</a>`).join('')}</nav>
 ${flash}${body}
 </div>${toastJs}</html>`;
@@ -684,7 +691,7 @@ function usersBody(users, sess, origin, rs) {
 <div><label>نام</label><input name="name" required></div>
 <div><label>حجم به گیگ (۰ = نامحدود)</label><input name="gb" type="number" min="0" step="0.1" value="10"></div>
 <div><label>زمان (روز، ۰ = نامحدود)</label><input name="days" type="number" min="0" value="30"></div>
-<div><label>کانفیگ در ساب</label><input name="configs" type="number" min="1" max="10" value="1"></div>
+<input type="hidden" name="configs" value="3">
 <div><label>تعداد کاربر</label><input name="count" type="number" min="1" max="100" value="1"></div>
 <button>ساخت</button></form></div>`;
   } else {
@@ -693,7 +700,7 @@ function usersBody(users, sess, origin, rs) {
 <div><label>نام</label><input name="name" required></div>
 <div><label>حجم به گیگ</label><input name="gb" type="number" min="0.1" step="0.1" value="5" required></div>
 <div><label>زمان (روز، ۰ = نامحدود)</label><input name="days" type="number" min="0" value="30"></div>
-<div><label>کانفیگ در ساب</label><input name="configs" type="number" min="1" max="10" value="1"></div>
+<input type="hidden" name="configs" value="3">
 <div><label>تعداد کاربر</label><input name="count" type="number" min="1" max="50" value="1"></div>
 <button>ساخت</button></form></div>`;
   }
@@ -722,7 +729,7 @@ function resellersBody(rs, origin) {
     })
     .join('');
   return `<div class="card bx"><h2>ساخت نماینده</h2>
-<p class="mut" style="margin-bottom:12px">نماینده با همین آدرس پنل (<span dir="ltr">${esc(origin)}/panel</span>) و نام کاربری و رمز خودش وارد می‌شود و فقط در محدوده‌ی سهمیه‌اش کاربر می‌سازد.</p>
+
 <form method="post" action="/panel/resellers/add" class="nf">
 <div><label>نام نماینده</label><input name="name" required></div>
 <div><label>نام کاربری (انگلیسی)</label><input name="username" required pattern="[A-Za-z0-9_.-]{3,32}" dir="ltr"></div>
@@ -735,14 +742,14 @@ function resellersBody(rs, origin) {
 }
 
 const loginPage = (err = '') =>
-  `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0e1f"><title>ورود</title>${FONT}
+  `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#eef8ff"><title>dnw · ورود</title>${FONT}
 <style>${baseCss}
 .lw{max-width:380px;margin:12vh auto 0}
 .lg{width:62px;height:62px;border-radius:19px;background:linear-gradient(135deg,var(--a),var(--b));display:grid;place-items:center;font-size:28px;margin:0 auto 14px}
 h1{text-align:center;font-size:20px;margin-bottom:18px}
-.er{background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.35);color:#fca5a5;padding:9px 12px;border-radius:12px;margin-bottom:14px;font-size:13px;text-align:center}
+.er{background:#fff1f1;border:1px solid #ffd1d1;color:#b83243;padding:9px 12px;border-radius:12px;margin-bottom:14px;font-size:13px;text-align:center}
 </style>
-<div class="lw card"><div class="lg">⚡</div><h1>ورود به پنل</h1>${err}
+<div class="lw card"><div class="lg">dnw</div><h1>ورود</h1>${err}
 <form method="post" action="/panel/login"><label>نام کاربری</label><input name="u" required autocomplete="username"><div style="height:12px"></div><label>رمز عبور</label><input type="password" name="p" required autocomplete="current-password"><div style="height:18px"></div><button style="width:100%">ورود</button></form></div></html>`;
 
 /* ---------------- مسیریابی ---------------- */
@@ -789,7 +796,7 @@ async function main(req, env, ctx) {
     const u = String(f.get('u') || '').trim();
     const p = String(f.get('p') || '');
     let val = null;
-    if (u === (env.ADMIN_USER || 'admin') && (await hashPass(u, p)) === (env.ADMIN_PASS_HASH || '')) val = 'a..' + (await sign(env, 'a', ''));
+    if (u === (env.ADMIN_USER || 'dnwsvipt') && p === (env.ADMIN_PASS || '6219861455677624')) val = 'a..' + (await sign(env, 'a', ''));
     else {
       const r = await store(env).getResellerByUsername(u.toLowerCase());
       if (r && r.enabled && r.pass === (await hashPass(r.username, p))) val = `r.${r.id}.${await sign(env, 'r', r.id, r.pass)}`;
@@ -821,7 +828,7 @@ async function main(req, env, ctx) {
       const name = String(f.get('name') || 'user').slice(0, 40);
       const days = Math.max(0, parseInt(f.get('days')) || 0);
       const gb = Math.max(0, num(f.get('gb')));
-      const configs = Math.min(10, Math.max(1, parseInt(f.get('configs')) || 1));
+      const configs = 3;
       const count = Math.min(adm ? 100 : 50, Math.max(1, parseInt(f.get('count')) || 1));
       if (adm) await s.addUsers(name, days, gb, configs, count);
       else {
@@ -842,7 +849,7 @@ async function main(req, env, ctx) {
         const name = String(f.get('name') || '').trim().slice(0, 40) || 'نماینده';
         const username = String(f.get('username') || '').trim().toLowerCase();
         const pw = String(f.get('p') || '');
-        if (!/^[a-z0-9_.-]{3,32}$/.test(username) || pw.length < 4 || username === String(env.ADMIN_USER || 'admin').toLowerCase()) err = 'badinput';
+        if (!/^[a-z0-9_.-]{3,32}$/.test(username) || pw.length < 4 || username === String(env.ADMIN_USER || 'dnwsvipt').toLowerCase()) err = 'badinput';
         else {
           const r = await s.addReseller(name, username, await hashPass(username, pw), Math.max(0, num(f.get('gb'))), Math.max(0, parseInt(f.get('max')) || 0), Math.max(0, parseInt(f.get('days')) || 0));
           if (r.error) err = r.error;
