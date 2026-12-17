@@ -77,7 +77,7 @@ export class Store extends DurableObject {
     if (!r || !r.enabled || (r.exp && r.exp <= Date.now())) return { error: 'expired' };
     if (!(gb > 0)) return { error: 'badinput' };
     const need = Math.round(gb * GB) * count;
-    if (r.quota - r.spent < need) return { error: 'quota' };
+    if (r.quota && r.quota - r.spent < need) return { error: 'quota' };
     if (r.max_users) {
       const n = this.rows('SELECT COUNT(*) AS n FROM users WHERE owner=?', rid)[0].n;
       if (n + count > r.max_users) return { error: 'maxusers' };
@@ -105,6 +105,20 @@ export class Store extends DurableObject {
   }
   resetUsage(id) {
     this.sql.exec('UPDATE users SET used=0 WHERE id=?', id);
+  }
+  updateUser(id, owner, name, gb, days) {
+    const u = this.own(id, owner);
+    if (!u) return { error: 'badinput' };
+    const newLim = gb === null ? u.lim : Math.round(gb * GB);
+    const delta = newLim - u.lim;
+    if (u.owner && delta > 0) {
+      const r = this.rows('SELECT * FROM resellers WHERE id=?', u.owner)[0];
+      if (r && r.quota && r.quota - r.spent < delta) return { error: 'quota' };
+    }
+    const newExp = days === null ? u.exp : days ? Date.now() + days * 864e5 : 0;
+    this.sql.exec('UPDATE users SET name=?, lim=?, exp=? WHERE id=?', name || u.name, newLim, newExp, id);
+    if (u.owner && delta) this.sql.exec('UPDATE resellers SET spent=MAX(0, spent+?) WHERE id=?', delta, u.owner);
+    return { ok: true };
   }
   listResellers() {
     return this.rows(`SELECT r.*,
@@ -202,7 +216,7 @@ class KVDB {
     if (!r || !r.enabled || (r.exp && r.exp <= Date.now())) return { error: 'expired' };
     if (!(gb > 0)) return { error: 'badinput' };
     const need = Math.round(gb * GB) * count;
-    if (r.quota - r.spent < need) return { error: 'quota' };
+    if (r.quota && r.quota - r.spent < need) return { error: 'quota' };
     if (r.max_users && d.users.filter((u) => u.owner === rid).length + count > r.max_users) return { error: 'maxusers' };
     this.mk(d, name, days, gb, configs, count, rid);
     r.spent += need;
@@ -363,6 +377,7 @@ async function getSession(req, env) {
 /* ---------------- متن‌ها و اعداد ---------------- */
 
 const fmtC = (b) => (b >= 1099511627776 ? (b / 1099511627776).toFixed(2) + ' TB' : b >= GB ? (b / GB).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB');
+const vol = (b) => (b ? fmtC(b) : '∞');
 const fmtS = (b) => (b >= 1099511627776 ? (b / 1099511627776).toFixed(1) + 'T' : b >= GB ? (b / GB).toFixed(1) + 'G' : b > 0 ? (b / 1048576).toFixed(0) + 'M' : '—');
 const bdi = (s) => `<bdi dir="ltr">${s}</bdi>`;
 const t = (fa, en) => `<span class="fa">${fa}</span><span class="en" dir="ltr">${en}</span>`;
@@ -568,7 +583,7 @@ function handleWS(env, ctx) {
 const svg = (d, s = 18) =>
   `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 
-const LOGO = `<svg viewBox="0 0 64 40" width="46" height="29" fill="currentColor" aria-hidden="true"><path d="M38 12c4-2 9-1 12 3 2 2 3 5 3 9v6h-4l-1-7c-2 1-4 2-7 2l3 7 2 1v2h-4l-3-6-2 6h-4l2-8c-7-1-14 2-19 9l-3-2c4-6 10-10 17-11l-3-4-5-3 3-2 6 3h6l2-4 3 1z"/><path d="M40 8l13-6-4 5 9-2-8 5h9l-9 4 8 4-10-1 5 6-8-5-3 3z" opacity=".85"/><path d="M30 9L20 2l3 5-8-3 6 5-9-1 7 4-7 2 8 1-6 4 8-2-4 5 7-4 3 2z" opacity=".85"/></svg>`;
+const LOGO = `<svg viewBox="0 0 96 34" width="82" height="29" fill="currentColor" aria-hidden="true"><path d="M25 9C18 5 10 3 2 4c7 2 14 4 22 7z"/><path d="M25 13C17 11 9 11 1 13c7 1 15 2 23 3z"/><path d="M25 17C19 18 12 21 6 27c7-3 13-5 19-6z"/><path d="M25 9C18 5 10 3 2 4c7 2 14 4 22 7z" transform="translate(96 0) scale(-1 1)"/><path d="M25 13C17 11 9 11 1 13c7 1 15 2 23 3z" transform="translate(96 0) scale(-1 1)"/><path d="M25 17C19 18 12 21 6 27c7-3 13-5 19-6z" transform="translate(96 0) scale(-1 1)"/><text x="48" y="25" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="23" letter-spacing=".5">dnw</text></svg>`;
 
 const I = {
   menu: svg('<path d="M4 6h16M4 12h16M4 18h16"/>', 20),
@@ -609,6 +624,9 @@ const I = {
   chart: svg('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'),
 };
 
+const themeButton = () => `<button class="theme-btn" ${at('تغییر تم', 'Change theme')} data-tt onclick="tgTheme()"><span class="i-moon">${I.moon}</span><span class="i-sun">${I.sun}</span><span class="theme-label"><span class="theme-dark"><span class="fa">شب</span><span class="en">Dark</span></span><span class="theme-light"><span class="fa">روز</span><span class="en">Light</span></span></span></button>`;
+const langButton = () => `<button class="lang-btn lb" onclick="tgLang()">فا</button>`;
+
 /* ---------------- استایل ---------------- */
 
 const FONT = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">`;
@@ -644,8 +662,15 @@ label{display:block;font-size:12px;color:var(--mut);margin-bottom:6px}
 .ico{width:34px;height:34px;border-radius:10px;background:var(--soft);color:var(--a);display:inline-grid;place-items:center;flex:none}
 .ib{width:42px;height:42px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--tx);display:inline-grid;place-items:center;padding:0}
 .ib.sm{width:34px;height:34px;border-radius:10px;font-size:13px;font-weight:700}
+.theme-btn{height:42px;min-width:78px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--tx);display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 11px;font-size:12px;font-weight:600;box-shadow:none}
+.theme-btn svg{width:17px;height:17px;flex:none}
+.theme-btn:hover{filter:brightness(1.08)}
+.theme-label{line-height:1;white-space:nowrap}
+.lang-btn{height:42px;min-width:42px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--tx);display:inline-grid;place-items:center;padding:0 10px;font-size:12px;font-weight:700}
 html[data-theme=dark] .i-sun{display:none}
 html[data-theme=light] .i-moon{display:none}
+html[data-theme=dark] .theme-light{display:none}
+html[data-theme=light] .theme-dark{display:none}
 .ring{display:block}
 .rt{fill:none;stroke:var(--card2);stroke-width:7}
 .rv{fill:none;stroke-width:7;stroke-linecap:round;transition:stroke-dasharray .9s ease}
@@ -663,7 +688,7 @@ const panelCss = `
 .top{display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:0;z-index:20;background:var(--bg);padding:12px 0;border-bottom:1px solid var(--line)}
 .tl{display:flex;gap:8px;align-items:center}
 .brand{display:flex;align-items:center;gap:10px;color:var(--tx);text-decoration:none}
-.brand b{font-family:Inter,sans-serif;font-size:20px;letter-spacing:.6px;font-weight:700}
+.brand svg{display:block}
 .ph{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 0 16px;border-bottom:1px solid var(--line);margin-bottom:18px}
 .ph h1{font-size:22px;font-weight:800;display:flex;align-items:center;gap:8px;line-height:1.4}
 .ph p{color:var(--mut);font-size:13px;margin-top:2px}
@@ -722,6 +747,8 @@ h2{font-size:15px;font-weight:700;margin-bottom:12px;display:flex;align-items:ce
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .acts form{display:inline}
 .acts button,.acts .btn{padding:8px 13px;font-size:13px}
+.ed{display:grid!important;margin:12px 0 4px;padding:12px;border:1px dashed var(--line);border-radius:14px;background:var(--card2)}
+[hidden]{display:none!important}
 .ef{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .ef input{flex:1;min-width:110px}.ef button{white-space:nowrap;padding:9px 14px}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:.25s;z-index:40;backdrop-filter:blur(2px)}
@@ -729,7 +756,7 @@ h2{font-size:15px;font-weight:700;margin-bottom:12px;display:flex;align-items:ce
 .dr{position:fixed;top:0;bottom:0;left:0;width:282px;max-width:84vw;background:var(--card);border-inline-end:1px solid var(--line);z-index:50;transform:translateX(-110%);transition:transform .3s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;padding:14px;box-shadow:var(--sh)}
 .dr.o{transform:none}
 .drh{display:flex;align-items:center;gap:10px;padding:4px 2px 14px;border-bottom:1px solid var(--line)}
-.drh b{font-family:Inter,sans-serif;font-size:18px;letter-spacing:.5px}
+.drh svg{flex:none;height:24px;width:auto}
 .drh small{display:block;color:var(--mut);font-size:11.5px}
 .drh .ib{margin-inline-start:auto}
 .dr nav{display:flex;flex-direction:column;gap:4px;padding:12px 0;flex:1}
@@ -758,12 +785,13 @@ h2{font-size:15px;font-weight:700;margin-bottom:12px;display:flex;align-items:ce
 
 const toastJs = `<div id="toast"></div><script>
 var H=document.documentElement;
-function setLang(l){try{localStorage.setItem('dnw-lang',l)}catch(e){}H.lang=l;H.dir=l==='fa'?'rtl':'ltr';
+ function setLang(l){try{localStorage.setItem('dnw-lang',l)}catch(e){}H.lang=l;H.dir=l==='fa'?'rtl':'ltr';
  document.querySelectorAll('[data-ph]').forEach(function(e){e.placeholder=l==='fa'?e.dataset.fa:e.dataset.en});
  document.querySelectorAll('[data-tt]').forEach(function(e){e.title=l==='fa'?e.dataset.fa:e.dataset.en});
- var b=document.getElementById('lb');if(b)b.textContent=l==='fa'?'EN':'فا'}
-function setTheme(t){try{localStorage.setItem('dnw-theme',t)}catch(e){}H.setAttribute('data-theme',t);
- var m=document.getElementById('tc');if(m)m.setAttribute('content',t==='dark'?'#121214':'#f1f3f7')}
+ var b=document.querySelectorAll('.lb');b.forEach(function(x){x.textContent=l==='fa'?'EN':'فا'});syncTheme()}
+ function syncTheme(){var d=H.getAttribute('data-theme')==='dark';document.querySelectorAll('.theme-label').forEach(function(x){x.querySelectorAll('.theme-dark,.theme-light').forEach(function(y){y.style.display=(d?y.classList.contains('theme-dark'):y.classList.contains('theme-light'))?'':'none'})})}
+ function setTheme(t){try{localStorage.setItem('dnw-theme',t)}catch(e){}H.setAttribute('data-theme',t);
+ var m=document.getElementById('tc');if(m)m.setAttribute('content',t==='dark'?'#121214':'#f1f3f7');syncTheme()}
 function tgLang(){setLang(H.lang==='fa'?'en':'fa')}
 function tgTheme(){setTheme(H.getAttribute('data-theme')==='dark'?'light':'dark')}
 function isFa(){return H.lang==='fa'}
@@ -771,7 +799,7 @@ function toast(t){var e=document.getElementById('toast');if(!e)return;e.textCont
 function cp(t){var ok=function(){toast(isFa()?'کپی شد ✓':'Copied ✓')};var fb=function(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}a.remove();ok()};if(navigator.clipboard){navigator.clipboard.writeText(t).then(ok).catch(fb)}else fb()}
 function drw(o){var d=document.getElementById('dr'),v=document.getElementById('ov');if(!d)return;d.classList.toggle('o',o);v.classList.toggle('o',o);document.body.style.overflow=o?'hidden':''}
 function qr(url){var m=document.getElementById('qm');m.style.display='flex';var b=document.getElementById('qb');if(b.dataset.d)return;function go(){new QRCode(b,{text:url,width:220,height:220,colorDark:'#000',colorLight:'#fff'});b.dataset.d=1}if(window.QRCode)go();else{var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';s.onload=go;s.onerror=function(){b.textContent=isFa()?'بارگذاری QR ناموفق بود':'QR failed to load'};document.head.appendChild(s)}}
-document.addEventListener('DOMContentLoaded',function(){setLang(H.lang)});
+ document.addEventListener('DOMContentLoaded',function(){setLang(H.lang);syncTheme()});
 </script>`;
 
 const qrBox = `<div id="qm" style="position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;z-index:60" onclick="this.style.display='none'"><div style="background:#fff;padding:16px;border-radius:18px" onclick="event.stopPropagation()"><div id="qb" style="display:grid;place-items:center;min-height:220px;min-width:220px"></div></div></div>`;
@@ -803,20 +831,20 @@ function doc(title, inner) {
 }
 
 function topbar(sess) {
-  return `<div class="top"><a class="brand" href="/panel">${LOGO}<b>dnw</b></a><div class="tl"><button class="ib" ${at('روشن / تاریک', 'Theme')} data-tt onclick="tgTheme()"><span class="i-moon">${I.moon}</span><span class="i-sun">${I.sun}</span></button><button class="ib sm" id="lb" onclick="tgLang()">${'فا'}</button><button class="ib" ${at('منو', 'Menu')} data-tt onclick="drw(true)">${I.menu}</button></div></div>`;
+  return `<div class="top"><a class="brand" href="/panel">${LOGO}</a><div class="tl">${themeButton()}${langButton()}<button class="ib" ${at('منو', 'Menu')} data-tt onclick="drw(true)">${I.menu}</button></div></div>`;
 }
 
 function drawer(active, sess) {
   const adm = sess.role === 'admin';
   const tabs = [['', 'داشبورد', 'Dashboard', I.dash], ['users', 'کاربران', 'Users', I.users], ...(adm ? [['resellers', 'نمایندگان', 'Resellers', I.shield]] : [])];
   const who = adm ? t('مدیر ارشد', 'Administrator') : `${esc(sess.r.name)} · ${t('نماینده', 'Reseller')}`;
-  return `<div class="ov" id="ov" onclick="drw(false)"></div><aside class="dr" id="dr"><div class="drh">${LOGO}<div><b>dnw</b><small>${who}</small></div><button class="ib sm" onclick="drw(false)">${I.x}</button></div><nav>${tabs
+  return `<div class="ov" id="ov" onclick="drw(false)"></div><aside class="dr" id="dr"><div class="drh">${LOGO}<div><small>${who}</small></div><button class="ib sm" onclick="drw(false)">${I.x}</button></div><nav>${tabs
     .map(([k, f, e, ic]) => `<a class="${active === k ? 'on' : ''}" href="/panel${k ? '/' + k : ''}"><span class="ico">${ic}</span><span>${t(f, e)}</span></a>`)
-    .join('')}</nav><div class="drt"><button class="ib" ${at('تغییر تم', 'Toggle theme')} data-tt onclick="tgTheme()"><span class="i-moon">${I.moon}</span><span class="i-sun">${I.sun}</span></button><button class="ib" onclick="tgLang()">${I.globe}</button></div><a class="btn danger" style="margin-top:10px" href="/panel/logout">${I.out}<span>${t('خروج از حساب', 'Log out')}</span></a></aside>`;
+    .join('')}</nav><div class="drt">${themeButton()}<button class="lang-btn" onclick="tgLang()">${I.globe}</button></div><a class="btn danger" style="margin-top:10px" href="/panel/logout">${I.out}<span>${t('خروج از حساب', 'Log out')}</span></a></aside>`;
 }
 
 function ph(faT, enT, faS, enS, action = '') {
-  return `<div class="ph"><div><h1>${t(faT, enT)}<span class="qi" title="?">?</span></h1><p>${t(faS, enS)}</p></div>${action}</div>`;
+  return `<div class="ph"><div><h1>${t(faT, enT)}<span class="qi" title="?">?</span></h1></div>${action}</div>`;
 }
 
 function layout(active, sess, body, flash = '', hd = null) {
@@ -864,13 +892,13 @@ function dashBody(sess, users, rs, daily) {
   if (!adm) {
     const r = sess.r;
     const left = Math.max(0, r.quota - r.spent);
-    const pct = r.quota ? Math.min(100, Math.round((r.spent / r.quota) * 100)) : 100;
+    const pct = r.quota ? Math.min(100, Math.round((r.spent / r.quota) * 100)) : 0;
     const stk = rStatus(r);
     const warn = stk !== 'active' ? `<div class="wn">${t('وضعیت حساب شما', 'Your account status:')} «${stText(stk)}»${stk === 'exhausted' ? t('؛ برای افزایش سهمیه با مدیر تماس بگیرید', '; contact admin to increase quota') : ''}</div>` : '';
     const up = r.max_users ? Math.round((st.total / r.max_users) * 100) : 0;
     return (
       warn +
-      `<div class="sg">${stat(I.traffic, 'سهمیه‌ی کل', 'Total quota', bdi(fmtC(r.quota)), '', ring(pct, pctCol(100 - pct), pct + '%'))}${stat(I.volume, 'تخصیص‌داده‌شده', 'Allocated', bdi(fmtC(r.spent)), `${bdi(pct)}% ${t('از سهمیه', 'of quota')}`)}${stat(I.wallet, 'باقی‌مانده', 'Remaining', bdi(fmtC(left)))}${stat(I.users, 'کاربران', 'Users', `${bdi(st.total + (r.max_users ? ' / ' + r.max_users : ''))}`, `${bdi(st.active)} ${t('فعال', 'active')}`, r.max_users ? ring(up, up > 90 ? 'var(--bad)' : 'var(--a)', up + '%') : '')}${stat(I.chart, 'مصرف کاربران', 'User usage', bdi(fmtC(st.used)))}${stat(I.calendar, 'انقضای حساب', 'Account expiry', r.exp ? `${bdi(dayText(r))}<small>${t('روز', 'd')}</small>` : '∞', dateText(r.exp))}</div>` +
+      `<div class="sg">${stat(I.traffic, 'سهمیه‌ی کل', 'Total quota', bdi(vol(r.quota)), '', r.quota ? ring(pct, pctCol(100 - pct), pct + '%') : '')}${stat(I.volume, 'تخصیص‌داده‌شده', 'Allocated', bdi(fmtC(r.spent)), r.quota ? `${bdi(pct)}% ${t('از سهمیه', 'of quota')}` : '')}${stat(I.wallet, 'باقی‌مانده', 'Remaining', bdi(vol(left)))}${stat(I.users, 'کاربران', 'Users', `${bdi(st.total + (r.max_users ? ' / ' + r.max_users : ''))}`, `${bdi(st.active)} ${t('فعال', 'active')}`, r.max_users ? ring(up, up > 90 ? 'var(--bad)' : 'var(--a)', up + '%') : '')}${stat(I.chart, 'مصرف کاربران', 'User usage', bdi(fmtC(st.used)))}${stat(I.calendar, 'انقضای حساب', 'Account expiry', r.exp ? `${bdi(dayText(r))}<small>${t('روز', 'd')}</small>` : '∞', dateText(r.exp))}</div>` +
       lists
     );
   }
@@ -889,10 +917,10 @@ function dashBody(sess, users, rs, daily) {
   const rsum = [...rs]
     .sort((a, b) => b.used - a.used)
     .slice(0, 5)
-    .map((r) => li(esc(r.name), `${bdi(r.users)} ${t('کاربر', 'users')} · ${bdi(fmt(r.used))} · ${bdi(fmt(Math.max(0, r.quota - r.spent)))}`))
+    .map((r) => li(esc(r.name), `${bdi(r.users + ' / ' + (r.max_users || '∞'))} ${t('کاربر', 'users')} · ${bdi(fmtC(r.used))} · ${bdi(vol(r.quota ? Math.max(0, r.quota - r.spent) : 0))}`))
     .join('');
   return (
-    `<div class="sg">${stat(I.traffic, 'مصرف کل پنل', 'Total panel usage', bdi(fmtC(st.used)), `${bdi(st.total)} ${t('کاربر', 'users')}`, ring(pct, pctCol(100 - pct), pct + '%'))}${stat(I.volume, 'حجم تخصیص‌یافته', 'Allocated volume', bdi(fmtC(st.alloc)), st.unlimited ? `${bdi(st.unlimited)} ${t('کاربر نامحدود', 'unlimited users')}` : t('مجموع حجم کاربران', 'sum of user volumes'))}${stat(I.calendar, 'مصرف امروز', 'Today usage', bdi(fmtC(todayB)))}${stat(I.users, 'کاربران', 'Users', bdi(st.total), `${bdi(st.active)} ${t('فعال', 'active')}`)}${stat(I.alert, 'منقضی / تمام‌شده', 'Expired / used up', bdi(st.expired + st.exhausted), `${bdi(st.disabled)} ${t('غیرفعال', 'disabled')}`)}${stat(I.shield, 'نمایندگان', 'Resellers', bdi(rs.length))}</div>` +
+    `<div class="sg">${stat(I.traffic, 'مصرف کل پنل', 'Total panel usage', bdi(fmtC(st.used)), `${bdi(st.total)} ${t('کاربر', 'users')}`, ring(pct, pctCol(100 - pct), pct + '%'))}${stat(I.volume, 'حجم تخصیص‌یافته', 'Allocated volume', bdi(vol(st.alloc)), st.unlimited ? `${bdi(st.unlimited)} ${t('کاربر نامحدود', 'unlimited users')}` : t('مجموع حجم کاربران', 'sum of user volumes'))}${stat(I.calendar, 'مصرف امروز', 'Today usage', bdi(fmtC(todayB)))}${stat(I.users, 'کاربران', 'Users', bdi(st.total), `${bdi(st.active)} ${t('فعال', 'active')}`)}${stat(I.alert, 'منقضی / تمام‌شده', 'Expired / used up', bdi(st.expired + st.exhausted), `${bdi(st.disabled)} ${t('غیرفعال', 'disabled')}`)}${stat(I.shield, 'نمایندگان', 'Resellers', bdi(rs.length))}</div>` +
     chart + lists +
     (rs.length ? `<div class="card bx"><h2>${I.shield}${t('نمایندگان', 'Resellers')}</h2>${rsum}</div>` : '')
   );
@@ -920,18 +948,18 @@ function userCard(u, origin, sess, rmap, links) {
   return `<div class="row" data-n="${esc(u.name.toLowerCase())}" data-s="${stk === 'active' ? 'on' : 'off'}" data-u="${u.used}" data-cr="${u.created}">
 <div class="r1" onclick="this.parentNode.classList.toggle('x')"><div class="av">${esc([...u.name][0] || '?').toUpperCase()}</div><div class="nm"><b>${esc(u.name)}</b><small class="l1">${bdi(u.configs.length)} ${t('کانفیگ', 'configs')}${own ? ' · ' + own : ''}<span class="expd">${t('انقضا', 'exp')}: ${dateText(u.exp)}</span></small><small class="l2">${bdi(fmtC(u.used))}${unl ? ' / ∞' : ' / ' + bdi(fmtC(u.lim))} · ${dayLabel(u)}</small></div><div class="stt"><span class="dot ${stk === 'active' ? 'd-on' : stk === 'disabled' ? 'd-off' : 'd-bad'}"></span><span class="lb">${stText(stk)}</span></div><div class="us">${bdi(fmtC(u.used))}<small>${unl ? t('نامحدود', 'Unlimited') : bdi('/ ' + fmt(u.lim))} · ${dayLabel(u)}</small></div><span class="cv">${I.chev}</span></div>
 <div class="xp"><div class="pg"><span>${bdi(pct + '%')}</span><div class="bar"><i style="width:${pct}%;${unl ? 'opacity:.35' : ''}"></i></div><span>${dayLabel(u)}</span></div>${cfgs}
-<div class="acts"><button class="ghost" data-c="${sub}" onclick="cp(this.dataset.c)">${I.link}${t('کپی ساب', 'Copy sub')}</button><a class="btn ghost" href="${sub}" target="_blank">${I.eye}${t('صفحه', 'Page')}</a><button class="ghost" data-q="${sub}" onclick="qr(this.dataset.q)">${I.qr}QR</button>${f('toggle', 'ghost', `${I.power}${u.enabled ? t('غیرفعال', 'Disable') : t('فعال', 'Enable')}`)}${adm ? f('reset', 'ghost', `${I.reset}${t('ریست حجم', 'Reset usage')}`) : ''}${f('del', 'danger', `${I.trash}${t('حذف', 'Delete')}`, `data-fa="کاربر حذف شود؟" data-en="Delete this user?" onsubmit="return confirm(isFa()?this.dataset.fa:this.dataset.en)"`)}</div></div></div>`;
+<div class="acts"><button class="ghost" onclick="var f=this.nextElementSibling;f.hidden=!f.hidden">${I.key}${t('ویرایش اشتراک', 'Edit subscription')}</button><form method="post" action="/panel/edit" class="nf ed" hidden><input type="hidden" name="id" value="${u.id}"><div><label>${t('نام اشتراک', 'Name')}</label><input name="name" value="${esc(u.name)}" required maxlength="40"></div><div><label>${t('حجم (GB)', 'Volume (GB)')}</label><input name="gb" type="number" min="0" step="0.1" value="${(u.lim / GB).toFixed(2)}" dir="ltr"></div><div><label>${t('زمان (روز)', 'Time (days)')}</label><input name="days" type="number" min="0" value="${u.exp ? dayText(u) : 0}" dir="ltr"></div><button>${t('ذخیره', 'Save')}</button></form><button class="ghost" data-c="${sub}" onclick="cp(this.dataset.c)">${I.link}${t('کپی ساب', 'Copy sub')}</button><a class="btn ghost" href="${sub}" target="_blank">${I.eye}${t('صفحه', 'Page')}</a><button class="ghost" data-q="${sub}" onclick="qr(this.dataset.q)">${I.qr}QR</button>${f('toggle', 'ghost', `${I.power}${u.enabled ? t('غیرفعال', 'Disable') : t('فعال', 'Enable')}`)}${adm ? f('reset', 'ghost', `${I.reset}${t('ریست حجم', 'Reset usage')}`) : ''}${f('del', 'danger', `${I.trash}${t('حذف', 'Delete')}`, `data-fa="کاربر حذف شود؟" data-en="Delete this user?" onsubmit="return confirm(isFa()?this.dataset.fa:this.dataset.en)"`)}</div></div></div>`;
 }
 
 function userForm(adm, sess) {
   const lim = adm
     ? ''
-    : `<p class="mut" style="margin-bottom:12px">${t('سهمیه‌ی باقی‌مانده', 'Remaining quota')}: <b>${fmt(Math.max(0, sess.r.quota - sess.r.spent))}</b></p>`;
+    : `<p class="mut" style="margin-bottom:12px">${t('سهمیه‌ی باقی‌مانده', 'Remaining quota')}: <b>${vol(Math.max(0, sess.r.quota - sess.r.spent))}</b></p>`;
   const gb = adm ? '10' : '5';
   return `<div class="card bx" id="af"><h2>${I.plus}${t('ساخت کاربر جدید', 'Create user')}</h2>${lim}<form method="post" action="/panel/add" class="nf">
 <div><label>${t('نام', 'Name')}</label><input name="name" required ${at('مثلا amir', 'e.g. amir')} data-ph></div>
-<div><label>${t('حجم به گیگ (۰ = نامحدود)', 'Volume GB (0 = unlimited)')}</label><input name="gb" type="number" min="0" step="0.1" value="${gb}" dir="ltr"></div>
-<div><label>${t('زمان (روز، ۰ = نامحدود)', 'Time (days, 0 = unlimited)')}</label><input name="days" type="number" min="0" value="30" dir="ltr"></div>
+<div><label>${t('حجم (GB)', 'Volume (GB)')}</label><input name="gb" type="number" min="0" step="0.1" value="${gb}" dir="ltr"></div>
+<div><label>${t('زمان (روز)', 'Time (days)')}</label><input name="days" type="number" min="0" value="30" dir="ltr"></div>
 <input type="hidden" name="configs" value="4">
 <div><label>${t('تعداد کاربر', 'Count')}</label><input name="count" type="number" min="1" max="${adm ? 100 : 50}" value="1" dir="ltr"></div>
 <button>${I.plus}${t('ساخت', 'Create')}</button></form></div>`;
@@ -958,7 +986,7 @@ function usersBody(users, sess, origin, rs, env) {
 /* ---------------- نمایندگان ---------------- */
 
 const rStatus = (r) =>
-  !r.enabled ? 'disabled' : r.exp && r.exp <= Date.now() ? 'expired' : r.spent >= r.quota ? 'exhausted' : 'active';
+  !r.enabled ? 'disabled' : r.exp && r.exp <= Date.now() ? 'expired' : r.quota && r.spent >= r.quota ? 'exhausted' : 'active';
 
 function resellersBody(rs, origin) {
   const act = rs.filter((r) => rStatus(r) === 'active').length;
@@ -966,12 +994,12 @@ function resellersBody(rs, origin) {
   const cards = rs
     .map((r) => {
       const stk = rStatus(r);
-      const pct = r.quota ? Math.min(100, Math.round((r.spent / r.quota) * 100)) : 100;
+      const pct = r.quota ? Math.min(100, Math.round((r.spent / r.quota) * 100)) : 0;
       const f = (a, cls, label, extra = '') =>
         `<form method="post" action="/panel/resellers/${a}" ${extra}><input type="hidden" name="id" value="${r.id}"><button class="${cls}">${label}</button></form>`;
-      return `<div class="row" data-n="${esc(r.name.toLowerCase())}" data-s="${stk === 'active' ? 'on' : 'off'}"><div class="r1" onclick="this.parentNode.classList.toggle('x')"><div class="av">${esc([...r.name][0] || '?').toUpperCase()}</div><div class="nm"><b>${esc(r.name)}</b><small><bdi>@${esc(r.username)}</bdi> · ${t('انقضا', 'exp')}: ${dateText(r.exp)}</small></div><div class="stt"><span class="dot ${stk === 'active' ? 'd-on' : stk === 'disabled' ? 'd-off' : 'd-bad'}"></span><span class="lb">${stText(stk)}</span></div><div class="us">${bdi(fmtC(r.spent))}<small>${t('از', 'of')} ${bdi(fmtC(r.quota))} · ${bdi(r.users + (r.max_users ? '/' + r.max_users : ''))} ${t('کاربر', 'users')}</small></div><span class="cv">${I.chev}</span></div>
+      return `<div class="row" data-n="${esc(r.name.toLowerCase())}" data-s="${stk === 'active' ? 'on' : 'off'}"><div class="r1" onclick="this.parentNode.classList.toggle('x')"><div class="av">${esc([...r.name][0] || '?').toUpperCase()}</div><div class="nm"><b>${esc(r.name)}</b><small><bdi>@${esc(r.username)}</bdi> · ${t('انقضا', 'exp')}: ${dateText(r.exp)}</small></div><div class="stt"><span class="dot ${stk === 'active' ? 'd-on' : stk === 'disabled' ? 'd-off' : 'd-bad'}"></span><span class="lb">${stText(stk)}</span></div><div class="us">${bdi(fmtC(r.spent))}<small>${t('از', 'of')} ${bdi(vol(r.quota))} · ${bdi(r.users + ' / ' + (r.max_users || '∞'))} ${t('کاربر', 'users')}</small></div><span class="cv">${I.chev}</span></div>
 <div class="xp"><div class="pg"><span>${bdi(pct + '%')}</span><div class="bar"><i style="width:${pct}%"></i></div><span>${t('مصرف واقعی', 'Real usage')}: ${bdi(fmt(r.used))}</span></div>
-<form method="post" action="/panel/resellers/edit" class="ef"><input type="hidden" name="id" value="${r.id}"><input name="gb" type="number" min="0" step="0.1" value="${(r.quota / GB).toFixed(1)}" ${at('سهمیه (گیگ)', 'Quota (GB)')} data-tt title dir="ltr"><input name="days" type="number" min="0" placeholder="+ ${t('روز', 'days')}" dir="ltr"><button class="ghost">${t('ذخیره سهمیه / زمان', 'Save quota / time')}</button></form>
+<form method="post" action="/panel/resellers/edit" class="ef"><input type="hidden" name="id" value="${r.id}"><input name="gb" type="number" min="0" step="0.1" value="${(r.quota / GB).toFixed(2)}" ${at('سهمیه (گیگ)', 'Quota (GB)')} data-tt title dir="ltr"><input name="days" type="number" min="0" placeholder="+ ${t('روز', 'days')}" dir="ltr"><button class="ghost">${t('ذخیره سهمیه / زمان', 'Save quota / time')}</button></form>
 <form method="post" action="/panel/resellers/pass" class="ef"><input type="hidden" name="id" value="${r.id}"><input name="p" placeholder="${t('رمز جدید', 'New password')}" minlength="4"><button class="ghost">${I.key}${t('تغییر رمز', 'Change password')}</button></form>
 <div class="acts">${f('toggle', 'ghost', `${I.power}${r.enabled ? t('غیرفعال', 'Disable') : t('فعال', 'Enable')}`)}${f('del', 'danger', `${I.trash}${t('حذف', 'Delete')}`, `data-fa="نماینده حذف شود؟ کاربران او به مدیر منتقل می‌شوند." data-en="Delete this reseller? Their users move to admin." onsubmit="return confirm(isFa()?this.dataset.fa:this.dataset.en)"`)}</div></div></div>`;
     })
@@ -985,11 +1013,11 @@ function resellersBody(rs, origin) {
       `<div class="cl">${cards || `<div class="card emp">${t('هنوز نماینده‌ای ساخته نشده', 'No resellers yet')}</div>`}</div>` +
       `<div class="card bx" id="af" style="margin-top:14px"><h2>${I.plus}${t('ساخت نماینده', 'Create reseller')}</h2><form method="post" action="/panel/resellers/add" class="nf">
 <div><label>${t('نام نماینده', 'Name')}</label><input name="name" required></div>
-<div><label>${t('نام کاربری (انگلیسی)', 'Username (English)')}</label><input name="username" required pattern="[A-Za-z0-9_.-]{3,32}" dir="ltr" autocomplete="off"></div>
-<div><label>${t('رمز (حداقل ۴)', 'Password (min 4)')}</label><input name="p" required minlength="4" dir="ltr" autocomplete="new-password"></div>
-<div><label>${t('سهمیه‌ی حجم (GB)', 'Volume quota (GB)')}</label><input name="gb" type="number" min="1" step="1" value="100" required dir="ltr"></div>
-<div><label>${t('سقف کاربر (۰ = نامحدود)', 'User limit (0 = unlimited)')}</label><input name="max" type="number" min="0" value="0" dir="ltr"></div>
-<div><label>${t('اعتبار حساب (روز، ۰ = نامحدود)', 'Validity (days, 0 = unlimited)')}</label><input name="days" type="number" min="0" value="0" dir="ltr"></div>
+<div><label>${t('نام کاربری', 'Username')}</label><input name="username" required pattern="[A-Za-z0-9_.-]{3,32}" dir="ltr" autocomplete="off"></div>
+<div><label>${t('رمز', 'Password')}</label><input name="p" required minlength="4" dir="ltr" autocomplete="new-password"></div>
+<div><label>${t('حجم (GB)', 'Volume (GB)')}</label><input name="gb" type="number" min="1" step="1" value="100" required dir="ltr"></div>
+<div><label>${t('سقف کاربر', 'User limit')}</label><input name="max" type="number" min="0" value="0" dir="ltr"></div>
+<div><label>${t('اعتبار (روز)', 'Validity (days)')}</label><input name="days" type="number" min="0" value="0" dir="ltr"></div>
 <button>${t('ساخت نماینده', 'Create reseller')}</button></form></div>`,
   };
 }
@@ -997,7 +1025,7 @@ function resellersBody(rs, origin) {
 /* ---------------- صفحه‌ی ورود ---------------- */
 
 const loginPage = (err = '') =>
-  doc('dnw · Login', `<div style="max-width:390px;margin:0 auto;padding:0 16px"><div style="display:flex;justify-content:flex-end;gap:8px;padding:14px 0"><button class="ib" onclick="tgTheme()"><span class="i-moon">${I.moon}</span><span class="i-sun">${I.sun}</span></button><button class="ib sm" id="lb" onclick="tgLang()">فا</button></div><div class="card" style="margin-top:6vh;padding:26px"><div style="display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:22px;color:var(--tx)">${LOGO}<b style="font-family:Inter;font-size:22px;letter-spacing:1px">dnw</b><span class="mut">${t('ورود به پنل مدیریت', 'Panel login')}</span></div>${err}<form method="post" action="/panel/login"><label>${t('نام کاربری', 'Username')}</label><input name="u" required autocomplete="username" dir="ltr"><div style="height:12px"></div><label>${t('رمز عبور', 'Password')}</label><input type="password" name="p" required autocomplete="current-password" dir="ltr"><div style="height:20px"></div><button style="width:100%;padding:12px">${t('ورود', 'Log in')}</button></form></div></div>`);
+  doc('dnw · Login', `<div style="max-width:390px;margin:0 auto;padding:0 16px"><div class="tl" style="justify-content:flex-end;padding:14px 0">${themeButton()}${langButton()}</div><div class="card" style="margin-top:6vh;padding:26px"><div style="display:flex;justify-content:center;margin-bottom:24px;color:var(--tx)"><div style="transform:scale(1.5)">${LOGO}</div></div>${err}<form method="post" action="/panel/login"><label>${t('نام کاربری', 'Username')}</label><input name="u" required autocomplete="username" dir="ltr"><div style="height:12px"></div><label>${t('رمز عبور', 'Password')}</label><input type="password" name="p" required autocomplete="current-password" dir="ltr"><div style="height:20px"></div><button style="width:100%;padding:12px">${t('ورود', 'Log in')}</button></form></div></div>`);
 
 /* ---------------- صفحه‌ی ساب (برای کاربر) ---------------- */
 
@@ -1053,11 +1081,11 @@ function subPage(u, links, subUrl) {
     `<div class="card cell"><div class="sth" style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);margin-bottom:4px"><span class="ico" style="width:28px;height:28px;border-radius:9px">${ic}</span>${t(faL, enL)}</div><b style="font-size:16px;font-weight:700">${val}</b>${bar}</div>`;
 
   const inner = `<div style="max-width:470px;margin:0 auto;padding:0 14px 60px">
-<div style="display:flex;justify-content:flex-end;gap:8px;padding:14px 0"><button class="ib" onclick="tgTheme()"><span class="i-moon">${I.moon}</span><span class="i-sun">${I.sun}</span></button><button class="ib sm" id="lb" onclick="tgLang()">فا</button></div>
+<div class="tl" style="justify-content:flex-end;padding:14px 0">${themeButton()}${langButton()}</div>
 <div class="card hero"><div class="uh"><div class="av">${esc([...u.name][0] || '?').toUpperCase()}</div><div style="min-width:0"><h1 style="font-size:19px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.name)}</h1><span class="badge ${stClass(stk)}">${stText(stk)}</span></div></div>
 <div class="rg"><svg viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#7aa8ff"/></linearGradient></defs><circle class="rt" cx="80" cy="80" r="70" stroke-width="12"/><circle class="rv" cx="80" cy="80" r="70" stroke-width="12" stroke="${col}" stroke-dasharray="${dash} ${C.toFixed(1)}" transform="rotate(-90 80 80)"/></svg><div class="rc"><small>${t('حجم باقی‌مانده', 'Remaining')}</small><b>${unl ? '∞' : bdi(fmtC(left))}</b><span class="mut">${bdi(remPct + '%')}</span></div></div>
 <div class="g2">${cell(I.volume, 'حجم کل', 'Total volume', unl ? t('نامحدود', 'Unlimited') : bdi(fmt(u.lim)))}${cell(I.chart, 'مصرف‌شده', 'Used', bdi(fmtC(u.used)))}${cell(I.clock, 'زمان باقی‌مانده', 'Time left', dayLabel(u), `<div class="bar" style="margin-top:8px"><i style="width:${tPct}%"></i></div>`)}${cell(I.calendar, 'تاریخ انقضا', 'Expiry date', dateText(u.exp))}</div>${alert}</div>
-<div class="card" style="margin-top:14px"><h2>${I.android}${t('افزودن خودکار به برنامه', 'Auto import')}</h2><div class="ch" style="margin-bottom:6px"><button id="t-android" class="on" onclick="tab('android')">${t('اندروید', 'Android')}</button><button id="t-ios" onclick="tab('ios')">${t('آیفون / آیپد', 'iPhone / iPad')}</button></div><div id="p-android">${appRows(apps.android)}</div><div id="p-ios" style="display:none">${appRows(apps.ios)}</div>
+<div class="card" style="margin-top:14px"><h2>${I.android}${t('افزودن خودکار به برنامه', 'Auto import')}</h2><div class="ch" style="margin-bottom:6px"><button id="t-android" class="on" onclick="tab('android')">${t('اندروید', 'Android')}</button><button id="t-ios" onclick="tab('ios')">${t('آیفون', 'iPhone')}</button></div><div id="p-android">${appRows(apps.android)}</div><div id="p-ios" style="display:none">${appRows(apps.ios)}</div>
 <div class="acts" style="margin-top:6px"><button class="ghost" onclick="cp(SUB)">${I.link}${t('کپی لینک اشتراک', 'Copy sub link')}</button><button class="ghost" onclick="qr(SUB)">${I.qr}${t('کد QR', 'QR code')}</button></div></div>
 <div class="card" style="margin-top:14px"><h2>${I.link}${t('کانفیگ‌ها', 'Configs')} (${links.length})</h2>${cfgRows}</div></div>`;
 
@@ -1073,7 +1101,7 @@ function subPage(u, links, subUrl) {
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .cell{padding:12px}
 @media (max-width:360px){.g2{grid-template-columns:1fr}}
-</style>${inner}${qrBox}<script>var SUB=${JSON.stringify(subUrl)};function tab(k){['android','ios'].forEach(function(x){document.getElementById('p-'+x).style.display=x===k?'':'none';document.getElementById('t-'+x).className=x===k?'on':''})}var ua=navigator.userAgent;var ios=/iphone|ipad|ipod/i.test(ua)||(/macintosh/i.test(ua)&&navigator.maxTouchPoints>1);tab(ios?'ios':'android');</script>`);
+</style>${inner}${qrBox}<script>var SUB=${JSON.stringify(subUrl)};function tab(k){['android','ios'].forEach(function(x){document.getElementById('p-'+x).style.display=x===k?'':'none';document.getElementById('t-'+x).className=x===k?'on':'ghost'})}var ua=navigator.userAgent;var ios=/iphone|ipad|ipod/i.test(ua)||(/macintosh/i.test(ua)&&navigator.maxTouchPoints>1);tab(ios?'ios':'android');</script>`);
 }
 
 /* ---------------- مسیریابی ---------------- */
@@ -1158,6 +1186,15 @@ async function main(req, env, ctx) {
       }
       allow.t = 0;
       return go('/panel/users');
+    }
+    if (path === '/panel/edit') {
+      const name = String(f.get('name') || '').trim().slice(0, 40) || null;
+      const gbs = String(f.get('gb') ?? '').trim(), dss = String(f.get('days') ?? '').trim();
+      const gb = gbs === '' || !Number.isFinite(parseFloat(gbs)) ? null : Math.max(0, parseFloat(gbs));
+      const days = dss === '' || !Number.isFinite(parseInt(dss)) ? null : Math.max(0, parseInt(dss));
+      const r = await s.updateUser(id, rid, name, gb, days);
+      allow.t = 0;
+      return go('/panel/users', r && r.error ? r.error : '');
     }
     if (path === '/panel/del') { await s.delUser(id, rid); allow.t = 0; return go('/panel/users'); }
     if (path === '/panel/toggle') { await s.toggle(id, rid); allow.t = 0; return go('/panel/users'); }
