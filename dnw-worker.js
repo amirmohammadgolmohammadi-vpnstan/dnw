@@ -871,7 +871,7 @@ function topbar(sess) {
 
 function drawer(active, sess) {
   const adm = sess.role === 'admin';
-  const tabs = [['', 'داشبورد', 'Dashboard', I.dash], ['users', 'کاربران', 'Users', I.users], ...(adm ? [['resellers', 'نمایندگان', 'Resellers', I.shield]] : [])];
+  const tabs = [['', 'داشبورد', 'Dashboard', I.dash], ['users', 'کاربران', 'Users', I.users], ['settings', 'تنظیمات کانفیگ', 'Config settings', I.key], ...(adm ? [['resellers', 'نمایندگان', 'Resellers', I.shield]] : [])];
   const who = adm ? t('مدیر ارشد', 'Administrator') : `${esc(sess.r.name)} · ${t('نماینده', 'Reseller')}`;
   return `<div class="ov" id="ov" onclick="drw(false)"></div><aside class="dr" id="dr"><div class="drh">${LOGO}<div><small>${who}</small></div><button class="ib sm" onclick="drw(false)">${I.x}</button></div><nav>${tabs
     .map(([k, f, e, ic]) => `<a class="${active === k ? 'on' : ''}" href="/panel${k ? '/' + k : ''}"><span class="ico">${ic}</span><span>${t(f, e)}</span></a>`)
@@ -1016,6 +1016,19 @@ function usersBody(users, sess, origin, rs, env) {
       userForm(adm, sess) +
       `<script>var q='',f='all',sd=0;function ap(){document.querySelectorAll('.row').forEach(function(e){var ok=(!q||e.dataset.n.indexOf(q)>-1)&&(f==='all'||e.dataset.s===f);e.style.display=ok?'':'none'})}function fl(k,b){f=k;document.querySelectorAll('.ch button').forEach(function(x){x.className=''});b.className='on';ap()}function srt(){sd=1-sd;var l=document.querySelector('.cl');var a=[].slice.call(l.children).filter(function(x){return x.classList.contains('row')});a.sort(function(x,y){return sd?x.dataset.u-y.dataset.u:y.dataset.u-x.dataset.u});a.forEach(function(x){l.insertBefore(x,l.firstChild)})}</script>`,
   };
+}
+
+/* ---------------- تنظیمات کانفیگ ---------------- */
+
+function settingsBody(users, sess, origin, env) {
+  const rows = users.map((u) => {
+    const forms = (u.configs || []).map((raw, i) => {
+      const c = cfgOf(raw, i), opts = CFG_TYPES.map((v) => `<option value="${v}" ${c.type === v ? 'selected' : ''}>${cfgTypeLabel(v)}</option>`).join('');
+      return `<form method="post" action="/panel/config-edit" class="card" style="padding:14px"><input type="hidden" name="id" value="${esc(u.id)}"><input type="hidden" name="idx" value="${i}"><h2 style="margin-bottom:10px">${esc(cfgParts(u, i).t)}</h2><div class="nf"><div><label>${t('نام کانفیگ', 'Config name')}</label><input name="name" maxlength="80" value="${esc(c.name)}" placeholder="${t('خالی = نام پیش‌فرض', 'Empty = default name')}"></div><div><label>${t('IP / دامنه', 'IP / host')}</label><input name="addr" dir="ltr" value="${esc(c.addr)}" placeholder="auto"></div><div><label>${t('پورت', 'Port')}</label><input name="port" type="number" min="1" max="65535" value="${c.port}" dir="ltr" required></div><div><label>${t('نوع کانفیگ', 'Config type')}</label><select name="type" dir="ltr">${opts}</select></div><button>${t('ذخیره تنظیمات', 'Save settings')}</button></div></form>`;
+    }).join('');
+    return `<div class="card bx"><h2>${I.user}${esc(u.name)}</h2><div class="two" style="margin-bottom:0">${forms}</div></div>`;
+  }).join('');
+  return { hd: ['تنظیمات کانفیگ', 'Config settings', 'ویرایش نام، IP، پورت و نوع هر کانفیگ', 'Edit name, IP, port and type for each config', ''], body: rows || `<div class="card emp">${t('هنوز کاربری ساخته نشده', 'No users yet')}</div>` };
 }
 
 /* ---------------- نمایندگان ---------------- */
@@ -1274,6 +1287,10 @@ async function main(req, env, ctx) {
   if (path === '/panel/users') {
     const ub = usersBody(await s.listUsers(rid), sess, url.origin, rs, env);
     return page(layout('users', sess, ub.body, flash, ub.hd));
+  }
+  if (path === '/panel/settings') {
+    const sb = settingsBody(await s.listUsers(rid), sess, url.origin, env);
+    return page(layout('settings', sess, sb.body, flash, sb.hd));
   }
   if (path === '/panel/resellers') {
     if (!adm) return go('/panel');
