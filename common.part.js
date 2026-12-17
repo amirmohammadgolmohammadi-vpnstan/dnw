@@ -90,17 +90,23 @@ const cfgName = (u, i) => {
   return CFG_FIXED[i] || `👤 ${u.name} · ${i + 1}`;
 };
 
-const cfgParts = (u, i) => {
+const LOC_NONE = [];
+const cfgEff = (u, i, locs) => {
   const c = cfgOf(u.configs[i] || {}, i);
+  const L = ((locs && locs[u.owner || '']) || LOC_NONE)[i] || ((locs && locs['']) || LOC_NONE)[i];
+  return L ? { ...c, addr: L.addr || '', port: Number(L.port) || 443, fp: L.fp || 'chrome' } : c;
+};
+const cfgParts = (u, i, locs) => {
+  const c = cfgEff(u, i, locs);
   if (c.name) return { t: c.name, s: `${cfgTypeLabel(c.type)} · ${c.addr || 'auto'}:${c.port}` };
   if (i === 0) return { t: `👤 ${u.name}`, s: `📊 ${cfgRemainingSize(u)}  ·  ⏳ ${cfgRemainingDays(u)}` };
   return { t: CFG_FIXED[i] || `👤 ${u.name} · ${i + 1}`, s: `${cfgTypeLabel(c.type)} · ${c.port}` };
 };
 
-function buildLinks(env, host, u) {
+function buildLinks(env, host, u, locs) {
   const ips = (env.CLEAN_IPS || '').split(',').map((s) => s.trim()).filter(Boolean);
   return u.configs.map((raw, i) => {
-    const c = cfgOf(raw, i), id = c.uuid;
+    const c = cfgEff(u, i, locs), id = c.uuid;
     const addr = c.addr || ips[i % ips.length] || host;
     const q = new URLSearchParams({ security: 'tls', sni: host, fp: c.fp || 'chrome', type: 'ws', host, path: '/ws' });
     const name = encodeURIComponent(cfgName(u, i));
@@ -500,6 +506,7 @@ const ERR = {
   maxusers: ['به سقف تعداد کاربر رسیده‌اید.', 'User limit reached.'],
   expired: ['حساب نماینده غیرفعال یا منقضی شده است.', 'Reseller account is disabled or expired.'],
   exists: ['این نام کاربری قبلاً ثبت شده است.', 'Username already exists.'],
+  badaddr: ['آدرس یا پورت نامعتبر است (فقط حروف انگلیسی، عدد، نقطه و - ؛ پورت ۱ تا ۶۵۵۳۵).', 'Invalid address or port (letters, digits, dot and dash only; port 1-65535).'],
   badinput: ['ورودی نامعتبر است (نام کاربری حداقل ۳ حرف انگلیسی/عدد، رمز حداقل ۴ کاراکتر، حجم بیشتر از صفر).', 'Invalid input (username at least 3 letters/digits, password at least 4 chars, volume above zero).'],
 };
 
@@ -605,7 +612,7 @@ function dashBody(sess, users, rs, daily) {
 
 /* ---------------- کارت کاربر ---------------- */
 
-function userCard(u, origin, sess, rmap, links) {
+function userCard(u, origin, sess, rmap, links, locs) {
   const adm = sess.role === 'admin';
   const stk = statusOf(u);
   const unl = !u.lim;
@@ -617,7 +624,7 @@ function userCard(u, origin, sess, rmap, links) {
   links = links || [];
   const cfgs = u.configs
     .map((raw, i) => {
-      const c = cfgOf(raw, i), p = cfgParts(u, i), real = links[i] || '', fid = `cf-${u.id}-${i}`;
+      const c = cfgOf(raw, i), p = cfgParts(u, i, locs), real = links[i] || '', fid = `cf-${u.id}-${i}`;
       const opts = CFG_TYPES.map((v) => `<option value="${v}" ${c.type === v ? 'selected' : ''}>${cfgTypeLabel(v)}</option>`).join('');
       return `<div class="cfg"><span class="cfn"><bdi>${esc(p.t)}</bdi>${p.s ? `<small dir="ltr" class="mut">${esc(p.s)}</small>` : ''}</span><span style="display:flex;gap:6px;align-items:center">${real ? `<button class="ghost" data-c="${esc(real)}" onclick="cp(this.dataset.c)">${I.copy}${t('کپی', 'Copy')}</button>` : ''}</span></div>`
     })
@@ -642,7 +649,7 @@ function userForm(adm, sess) {
 <button>${I.plus}${t('ساخت', 'Create')}</button></form></div>`;
 }
 
-function usersBody(users, sess, origin, rs, env) {
+function usersBody(users, sess, origin, rs, env, locs) {
   const adm = sess.role === 'admin';
   const rmap = {};
   for (const r of rs || []) rmap[r.id] = r.name;
@@ -654,7 +661,7 @@ function usersBody(users, sess, origin, rs, env) {
     body:
       sg +
       `<div class="tb"><div class="sr">${I.search}<input id="q" ${at('جستجوی کاربر...', 'Search users...')} data-ph oninput="q=this.value.toLowerCase();ap()"></div><div class="ch"><button class="on" onclick="fl('all',this)">${t('همه', 'All')}</button><button onclick="fl('on',this)">${t('فعال', 'Active')}</button><button onclick="fl('off',this)">${t('غیرفعال', 'Inactive')}</button></div><button class="ib" ${at('مرتب‌سازی بر اساس مصرف', 'Sort by usage')} data-tt onclick="srt(this)">${I.sort}</button><button class="ib" ${at('بازخوانی', 'Refresh')} data-tt onclick="location.reload()">${I.refresh}</button></div>` +
-      `<div class="cl">${users.map((u) => userCard(u, origin, sess, rmap, buildLinks(env, origin.replace(/^https?:\/\//, ''), u))).join('') || `<div class="card emp">${t('هنوز کاربری ساخته نشده', 'No users yet')}</div>`}</div>` +
+      `<div class="cl">${users.map((u) => userCard(u, origin, sess, rmap, buildLinks(env, origin.replace(/^https?:\/\//, ''), u, locs), locs)).join('') || `<div class="card emp">${t('هنوز کاربری ساخته نشده', 'No users yet')}</div>`}</div>` +
       userForm(adm, sess) +
       `<script>var q='',f='all',sd=0;function ap(){document.querySelectorAll('.row').forEach(function(e){var ok=(!q||e.dataset.n.indexOf(q)>-1)&&(f==='all'||e.dataset.s===f);e.style.display=ok?'':'none'})}function fl(k,b){f=k;document.querySelectorAll('.ch button').forEach(function(x){x.className=''});b.className='on';ap()}function srt(){sd=1-sd;var l=document.querySelector('.cl');var a=[].slice.call(l.children).filter(function(x){return x.classList.contains('row')});a.sort(function(x,y){return sd?x.dataset.u-y.dataset.u:y.dataset.u-x.dataset.u});a.forEach(function(x){l.insertBefore(x,l.firstChild)})}</script>`,
   };
@@ -662,10 +669,24 @@ function usersBody(users, sess, origin, rs, env) {
 
 /* ---------------- تنظیمات کانفیگ ---------------- */
 
-function settingsBody(users, sess, origin, env) {
+function settingsBody(sess, origin, env, locs) {
+  const adm = sess.role === 'admin';
+  const owner = adm ? '' : sess.r.id;
   const labels = ['👤 کانفیگ اصلی', '🇩🇪 Germany', '🇺🇸 USA', '🇹🇷 Turkey'];
-  const forms = labels.map((label, i) => `<form method="post" action="/panel/config-edit" class="card" style="padding:14px"><input type="hidden" name="idx" value="${i}"><h2 style="margin-bottom:10px">${label}</h2><div class="nf"><div><label>${t('IP / دامنه این لوکیشن', 'IP / host for this location')}</label><input name="addr" dir="ltr" placeholder="${t('خالی = مقدار پیش‌فرض', 'Empty = default')}"></div><div><label>${t('پورت این لوکیشن', 'Port for this location')}</label><input name="port" type="number" min="1" max="65535" value="443" dir="ltr" required></div><div><label>${t('اثر انگشت', 'Fingerprint')}</label><select name="fp" dir="ltr"><option value="chrome">Chrome</option><option value="firefox">Firefox</option><option value="safari">Safari</option><option value="random">Random</option></select></div><div><label>${t('پروتکل', 'Protocol')}</label><select name="type" dir="ltr"><option value="vless">VLESS</option></select></div><button>${t('اعمال روی همه کانفیگ‌های این لوکیشن', 'Apply to all configs in this location')}</button></div></form>`).join('');
-  return { hd: ['تنظیمات کانفیگ‌ها', 'Config settings', 'هر ردیف فقط روی همان لوکیشن در تمام اشتراک‌ها اعمال می‌شود', 'Each row applies only to that location across all subscriptions', ''], body: `<div class="card bx"><div class="wn">${t('تنظیمات هر لوکیشن جداست؛ تغییر ترکیه روی ترکیه اعمال می‌شود و روی بقیه لوکیشن‌ها اثری ندارد. پروتکل فعال این Worker فقط VLESS است.', 'Each location is configured separately; changing Turkey affects Turkey only. This Worker supports VLESS only.')}</div><div class="two" style="margin-bottom:0">${forms}</div></div>` };
+  const fps = ['chrome', 'firefox', 'safari', 'random'];
+  const forms = labels
+    .map((label, i) => {
+      const own = ((locs && locs[owner]) || [])[i];
+      const inh = !own && !adm ? ((locs && locs['']) || [])[i] : null;
+      const v = own || inh || { addr: '', port: 443, fp: 'chrome' };
+      const tag = own ? '' : ` <span class="mut">(${t('پیش‌فرض', 'default')})</span>`;
+      return `<form method="post" action="/panel/config-edit" class="card" style="padding:14px"><input type="hidden" name="idx" value="${i}"><h2 style="margin-bottom:10px">${label}${tag}</h2><div class="nf"><div><label>${t('IP / دامنه این لوکیشن', 'IP / host for this location')}</label><input name="addr" dir="ltr" value="${esc(v.addr)}" ${at('خالی = دامنه‌ی پنل', 'Empty = panel domain')} data-ph></div><div><label>${t('پورت این لوکیشن', 'Port for this location')}</label><input name="port" type="number" min="1" max="65535" value="${v.port}" dir="ltr" list="pl" required></div><div><label>${t('اثر انگشت', 'Fingerprint')}</label><select name="fp" dir="ltr">${fps.map((x) => `<option value="${x}" ${v.fp === x ? 'selected' : ''}>${x[0].toUpperCase() + x.slice(1)}</option>`).join('')}</select></div><button style="grid-column:1/-1">${t('ذخیره و اعمال روی همه‌ی اشتراک‌ها', 'Save and apply to all subscriptions')}</button>${own ? `<button class="ghost" style="grid-column:1/-1" formaction="/panel/config-reset" formnovalidate>${t('بازگشت به پیش‌فرض', 'Reset to default')}</button>` : ''}</div></form>`;
+    })
+    .join('');
+  return {
+    hd: ['تنظیمات کانفیگ‌ها', 'Config settings', 'هر ردیف روی همان لوکیشن در همه‌ی اشتراک‌ها (حتی کاربرهای جدید) اعمال می‌شود', 'Each row applies to that location in all subscriptions, including new users', ''],
+    body: `<datalist id="pl"><option value="443"><option value="2053"><option value="2083"><option value="2087"><option value="2096"><option value="8443"></datalist><div class="card bx"><div class="wn">${t('تنظیمات هر لوکیشن جداست؛ تغییر ترکیه روی ترکیه اعمال می‌شود و روی بقیه اثری ندارد. نام لوکیشن فقط یک برچسب است. پروتکل این Worker فقط VLESS است. اگر دامنه‌ی خودتان از کلودفلر عبور می‌کند، پورت‌های HTTPS مجاز: 443، 2053، 2083، 2087، 2096، 8443.', 'Each location is configured separately; changing Turkey affects Turkey only. The location name is just a label. This Worker supports VLESS only. If your domain goes through Cloudflare, allowed HTTPS ports: 443, 2053, 2083, 2087, 2096, 8443.')}</div><div class="two" style="margin-bottom:0">${forms}</div></div>`,
+  };
 }
 
 /* ---------------- نمایندگان ---------------- */
@@ -732,7 +753,7 @@ function appLinks(sub, name) {
   };
 }
 
-function subPage(u, links, subUrl) {
+function subPage(u, links, subUrl, locs) {
   const raw = subUrl + '?raw=1';
   const unl = !u.lim;
   const left = unl ? 0 : Math.max(0, u.lim - u.used);
@@ -759,7 +780,7 @@ function subPage(u, links, subUrl) {
       )
       .join('');
   const cfgRows = links
-    .map((l, i) => `<div class="cfg"><span class="cfn"><bdi>${esc(cfgParts(u, i).t)}</bdi>${cfgParts(u, i).s ? `<small dir="ltr" class="mut">${esc(cfgParts(u, i).s)}</small>` : ''}</span><button class="ghost" data-c="${esc(l)}" onclick="cp(this.dataset.c)">${I.copy}${t('کپی', 'Copy')}</button></div>`)
+    .map((l, i) => `<div class="cfg"><span class="cfn"><bdi>${esc(cfgParts(u, i, locs).t)}</bdi>${cfgParts(u, i, locs).s ? `<small dir="ltr" class="mut">${esc(cfgParts(u, i, locs).s)}</small>` : ''}</span><button class="ghost" data-c="${esc(l)}" onclick="cp(this.dataset.c)">${I.copy}${t('کپی', 'Copy')}</button></div>`)
     .join('');
 
   const cell = (ic, faL, enL, val, bar = '') =>
@@ -805,11 +826,12 @@ async function main(req, env, ctx) {
   if (path.startsWith('/sub/')) {
     const u = await store(env).getByToken(path.slice(5));
     if (!u) return new Response('Not found', { status: 404 });
-    const links = buildLinks(env, url.hostname, u);
+    const locs = await store(env).getLocs();
+    const links = buildLinks(env, url.hostname, u, locs);
     const ua = req.headers.get('user-agent') || '';
     const isApp = /v2ray|hiddify|streisand|shadowrocket|v2box|sing-box|nekobox|clash|happ|foxray|quantumult|surge|loon|stash|karing|okhttp|cfnetwork/i.test(ua);
     const html = (req.headers.get('accept') || '').includes('text/html') && /mozilla/i.test(ua) && !isApp && !url.searchParams.has('raw');
-    if (html) return page(subPage(u, links, url.origin + path));
+    if (html) return page(subPage(u, links, url.origin + path, locs));
     let info = `upload=0; download=${u.used}`;
     if (u.lim) info += `; total=${u.lim}`;
     if (u.exp) info += `; expire=${Math.floor(u.exp / 1000)}`;
@@ -883,10 +905,13 @@ async function main(req, env, ctx) {
     }
     if (path === '/panel/config-edit') {
       const idx = Math.max(0, Math.min(3, parseInt(f.get('idx')) || 0));
-      const fields = { addr: String(f.get('addr') || ''), port: f.get('port'), fp: String(f.get('fp') || 'chrome'), type: 'vless' };
-      const r = await s.updateConfigLocation(rid, idx, fields);
+      const r = await s.setLoc(rid || '', idx, { addr: String(f.get('addr') || ''), port: f.get('port'), fp: String(f.get('fp') || 'chrome') });
       allow.t = 0;
       return go('/panel/settings', r && r.error ? r.error : '');
+    }
+    if (path === '/panel/config-reset') {
+      await s.delLoc(rid || '', Math.max(0, Math.min(3, parseInt(f.get('idx')) || 0)));
+      return go('/panel/settings');
     }
     if (path === '/panel/del') { await s.delUser(id, rid); allow.t = 0; return go('/panel/users'); }
     if (path === '/panel/toggle') { await s.toggle(id, rid); allow.t = 0; return go('/panel/users'); }
@@ -922,11 +947,11 @@ async function main(req, env, ctx) {
   const rs = adm ? await s.listResellers() : [];
 
   if (path === '/panel/users') {
-    const ub = usersBody(await s.listUsers(rid), sess, url.origin, rs, env);
+    const ub = usersBody(await s.listUsers(rid), sess, url.origin, rs, env, await s.getLocs());
     return page(layout('users', sess, ub.body, flash, ub.hd));
   }
   if (path === '/panel/settings') {
-    const sb = settingsBody(await s.listUsers(rid), sess, url.origin, env);
+    const sb = settingsBody(sess, url.origin, env, await s.getLocs());
     return page(layout('settings', sess, sb.body, flash, sb.hd));
   }
   if (path === '/panel/resellers') {
